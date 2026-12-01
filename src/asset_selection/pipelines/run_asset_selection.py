@@ -899,6 +899,9 @@ def _stage5_compose_and_rank(
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parse_args(argv)
+    from trading_common.secrets import load_secrets
+
+    load_secrets()                       # keys kept encrypted in the macOS Keychain, if any
     config = load_config(args.config)
 
     # CLI overrides
