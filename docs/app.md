@@ -61,8 +61,34 @@ starts the app's local server (or reuses the one already running on port
 | Tab | What it shows |
 |---|---|
 | **Portafolio** | Every stock you hold — shares, average cost, live price, today's move, value, gain or loss in dollars and percent, weight — with totals and what you have already realised. Refreshed every 10 seconds. |
-| **Bolsa** | Indices and currencies (S&P 500, Nasdaq, Dow Jones, VIX, USD/MXN, EUR/USD, Bitcoin), your stocks and your watchlist, live, refreshed every 10 seconds; add or remove symbols. |
+| **Bolsa** | Indices and currencies (S&P 500, Nasdaq, Dow Jones, VIX, USD/MXN, EUR/USD, Bitcoin), your stocks and your watchlist, live, refreshed every 10 seconds; add or remove symbols. Click a row (or a stock in Portafolio or Recomendaciones), or search any symbol, to open that stock: a chart over the period you pick (1 day to 5 years) with Bollinger bands, the 50/200 averages, volume and RSI; what the model expects, in words, with its simulated horizons; risk and return statistics; and a week of news. |
 | **Recomendaciones** | After each New York close, the next session's sell candidates (your lots at least 15% below cost with no validated uptrend; "sell" when a validated downtrend or a trend rule that beat holding says out, "review" otherwise) and buy candidates (the best-ranked stocks you do not own, without a validated downtrend or a high chance of halving, with a suggested limit). Each has its evidence and the order's details to copy. |
+
+**One stock in Bolsa** (`trading_app.services.insight`). Each figure says
+where it comes from:
+
+- **Risk and return, last year of daily closes:** return against the S&P 500;
+  annualised volatility; Sharpe and Sortino ratios against the 13-week
+  Treasury bill yield (Yahoo `^IRX`, with its date; without it the page says
+  the ratios use 0%); maximum drawdown and the Calmar ratio; one-day value at
+  risk and expected shortfall (95%, historical, also per $1,000); beta,
+  correlation and Jensen's alpha against the S&P 500 (CAPM); the Bollinger
+  position (%B) and band width, ranked within the year so a squeeze shows;
+  RSI; trend. Each card carries a plain-Spanish reading and a one-line
+  definition.
+- **Qué esperamos:** the same simulation the portfolio uses (2,000
+  bootstrapped paths, trend shrunk by its reliability, back-tested
+  walk-forward), cached until the next daily bar, put into sentences: the
+  chance of ending higher, the middle scenario, the typical low and high on
+  the way, and whether that trend passed its back-test. It is statistics about
+  past prices, not a forecast to rely on or advice.
+- **News of the last seven days** from Yahoo Finance, shown as published
+  (English), each with a tone from VADER (the selection's tone model) and a
+  count of positive, negative and neutral. Yahoo is asked at most every 30
+  minutes per stock. When it refuses the stock's news feed, the search
+  endpoint (articles tagged with the ticker) is used, and the page says which
+  source it is; if Yahoo answers nothing, the last saved list is shown, marked
+  as such.
 
 **Live prices without hammering Yahoo.** The server keeps one streaming
 connection to Yahoo Finance (`wss://streamer.finance.yahoo.com`, via
@@ -126,11 +152,13 @@ project's models, with their evidence — not financial advice.
 | POST | `/api/jobs/monitor` | `{"option": "B", "target_strategy": "balanced", "cash": 5000, "forecast": "bootstrap"}` |
 | GET | `/api/market/watchlist` | The charted symbols, and whether you customised them |
 | POST | `/api/market/watchlist` | `{"add": "MSFT"}`, `{"remove": "MSFT"}` or `{"reset": true}` |
-| GET | `/api/market/chart/{symbol}?since=YYYY-MM-DD` | A year of daily candles (or back to `since`), volume, SMA 50/200, Bollinger bands, RSI, Fibonacci levels and statistics |
+| GET | `/api/market/chart/{symbol}?range=1d\|1w\|1m\|3m\|6m\|1y\|3y\|5y` or `?since=YYYY-MM-DD` | Candles for the period (5-minute bars for a day, 30-minute for a week, daily up to a year, weekly for 3 and 5 years; default a year, or back to `since`), volume, SMA 50/200, Bollinger bands, RSI, Fibonacci levels and statistics |
 | GET | `/api/market/sectors?symbols=A,B` | The watchlist (or the given symbols) grouped by sector: rebased lines, equal-weight index, S&P 500, statistics |
 | GET | `/api/portfolio` | Summary and one row per purchase lot (`?live=true` refreshes prices first) |
 | GET | `/api/portfolio/quotes` | Live prices and results for open lots; Yahoo is asked at most every 5 minutes |
-| GET | `/api/portfolio/chart-data` | Your symbols, first purchase per symbol, buy/sell markers, average cost |
+| GET | `/api/portfolio/chart-data` | Your symbols, first purchase per symbol, buy/sell markers, average cost, and your five largest open positions (`top`) |
+| GET | `/api/desk/analysis/{symbol}` | One stock's risk and return statistics, the risk-free rate used, its simulated outlook and the explanation in Spanish |
+| GET | `/api/desk/news/{symbol}` | The last seven days of Yahoo Finance news with VADER tones, the source used and whether it is a saved list |
 | GET | `/api/portfolio/outlook` | Trend, expected, min and max at 1/3/6/12 months per open stock, and each lot's short-term recommendation |
 | GET | `/portfolio/operations.csv`, `/portfolio/executions.csv` | Downloads: the operations table; the raw executions |
 
@@ -147,7 +175,18 @@ Add any Yahoo symbol — `AAPL`, a share class `BRK.B`, a Mexican listing
 symbol is only added after Yahoo returns prices for it. The list is saved in
 `data/app/settings.json` (up to 24 symbols).
 
-**By stock** — one card per symbol: a year of daily candles (split- and
+**Period.** One day (5-minute bars), one week (30-minute bars), one, three,
+six or twelve months (daily bars), or three or five years (weekly bars, each
+dated on its week's last session; the averages, bands and RSI stay the daily
+ones). The Portfolio page also offers "Since 1st buy". On intraday bars the
+averages, bands and RSI count bars instead of days.
+
+**Labels.** Fibonacci levels and your average cost are labelled at the
+chart's **left** edge, in translucent yellow, so the price axis on the right
+stays readable; labels for nearby levels are stacked instead of overlapping.
+
+**By stock** — one card per symbol (on the Portfolio page, your five largest
+holdings plus any stock you look up in the search bar): candles (split- and
 dividend-adjusted) with toggles for
 
 | Study | What it shows | How it is computed |

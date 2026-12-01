@@ -50,11 +50,60 @@
 
   <!-- ============================================================= BOLSA -->
   <section data-panel="bolsa" hidden>
-    <form class="add" id="add-symbol" autocomplete="off">
-      <input id="add-input" maxlength="16" placeholder="Agregar a mi lista: AAPL, MSFT, WALMEX.MX" aria-label="Símbolo">
-      <button class="btn" type="submit">Agregar</button>
-    </form>
+    <div class="desk-tools">
+      <form class="add look" id="look-symbol" autocomplete="off" role="search">
+        <input id="look-input" maxlength="16" placeholder="Buscar una acción: NVDA, TTWO, WALMEX.MX" aria-label="Acción a buscar">
+        <button class="btn" type="submit">Ver</button>
+      </form>
+      <form class="add" id="add-symbol" autocomplete="off">
+        <input id="add-input" maxlength="16" placeholder="Agregar a mi lista: AAPL, MSFT" aria-label="Símbolo para tu lista">
+        <button class="btn ghost" type="submit">Agregar</button>
+      </form>
+    </div>
     <div class="note bad" id="bolsa-msg" hidden></div>
+
+    <article class="insight" id="insight" hidden aria-live="polite">
+      <header class="insight-head">
+        <div>
+          <div class="cc-sym"><span id="in-sym"></span> <span class="badge gold" id="in-sector" hidden></span></div>
+          <div class="cc-name" id="in-name"></div>
+        </div>
+        <div class="cc-px"><div class="px" id="in-px">…</div><div class="chg"><span id="in-day"></span> · <span id="in-1y"></span></div></div>
+        <button type="button" class="chip-x insight-close" id="in-close" title="Cerrar" aria-label="Cerrar">×</button>
+      </header>
+      <div class="insight-grid">
+        <div class="insight-chart">
+          <div class="seg periods" id="in-ranges" role="group" aria-label="Periodo"></div>
+          <div class="ind-pills" id="in-toggles" role="group" aria-label="Indicadores">
+            <button type="button" data-ind="bb">Bandas de Bollinger</button>
+            <button type="button" data-ind="sma">Promedios 50 / 200</button>
+            <button type="button" data-ind="vol">Volumen</button>
+            <button type="button" data-ind="rsi">RSI</button>
+          </div>
+          <div class="cc-ohlc" id="in-ohlc"></div>
+          <div class="cc-chart insight-box" id="in-chart"><div class="empty">Cargando la gráfica…</div></div>
+          <div class="cc-legend" id="in-legend"></div>
+        </div>
+        <aside class="insight-side">
+          <h3 class="table-title">Qué esperamos</h3>
+          <div class="explain" id="in-explain"><p class="cc-name">Calculando…</p></div>
+          <table class="mini" id="in-horizons" hidden>
+            <thead><tr><th>Plazo</th><th class="num" title="Caminos simulados que terminan arriba de hoy">Arriba</th>
+              <th class="num">Medio</th><th class="num" title="Punto más bajo y más alto promedio en el camino">Mín / máx</th>
+              <th title="¿La tendencia pasó su prueba con datos pasados?">¿Probada?</th></tr></thead><tbody></tbody>
+          </table>
+        </aside>
+      </div>
+      <h3 class="table-title">Riesgo y rendimiento <span class="cc-name" id="in-risk-sub">(último año)</span></h3>
+      <div class="metrics" id="in-metrics"></div>
+      <h3 class="table-title">Noticias de la última semana <span class="cc-name" id="in-news-src"></span></h3>
+      <div class="news-sum" id="in-news-sum"><span class="cc-name">Buscando noticias…</span></div>
+      <ul class="news" id="in-news"></ul>
+      <p class="fine">Tono automático con VADER, el mismo modelo que usa la selección: lee las palabras del titular y
+        del resumen, y se equivoca con jerga financiera. Los titulares se muestran tal cual se publicaron (en inglés).
+        Precios ajustados por splits y dividendos; estadísticas del último año de cierres diarios.</p>
+    </article>
+
     <div class="table-wrap desk-table"><table id="mk">
       <thead><tr><th>Símbolo</th><th>Nombre</th><th class="num">Precio</th><th class="num">Cambio</th>
         <th class="num">Cambio %</th><th>Hora (Nueva York)</th><th>Fuente</th><th></th></tr></thead>
@@ -62,7 +111,8 @@
     </table></div>
     <p class="fine">Una sola conexión en vivo con Yahoo Finance; la tabla se refresca cada {{ refresh_seconds }} segundos
       sin pedirle nada extra a Yahoo. "En vivo" = precio de la última operación; "cotización 5 min" = el último cierre de
-      5 minutos, para símbolos que no han operado desde que se abrió la conexión (p. ej. con la bolsa cerrada).</p>
+      5 minutos, para símbolos que no han operado desde que se abrió la conexión (p. ej. con la bolsa cerrada).
+      Pulsa una fila para ver su gráfica de un año, su riesgo, qué esperamos de ella y sus noticias.</p>
   </section>
 
   <!-- =================================================== RECOMENDACIONES -->
@@ -92,6 +142,8 @@
     </div>
   </section>
 </main>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/static/fbchart.js"></script>
 <script src="/static/mac.js"></script>
 </body>
 </html>

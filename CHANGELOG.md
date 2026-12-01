@@ -9,6 +9,28 @@ this counter; releases before 0.0.12 were never tracked in this file.
 
 ## [Unreleased]
 
+### Added — one stock at a time in Bolsa, chart periods, a new icon
+- Bolsa (Mac app): click a row or search any symbol to open the stock: a
+  chart over the period you pick, what the model expects in plain Spanish
+  with its simulated horizons, risk and return statistics (Sharpe, Sortino,
+  Calmar, VaR and expected shortfall, beta, correlation, Jensen's alpha,
+  Bollinger %B and band width, RSI, trend), each with its reading, and the
+  last week of Yahoo Finance news with VADER tones. The Sharpe and Sortino
+  ratios use the 13-week Treasury yield (`^IRX`); a news source fallback is
+  always labelled.
+- Chart periods everywhere: 1 day and 1 week (intraday bars), 1, 3, 6 and 12
+  months (daily), 3 and 5 years (weekly). `?range=` on
+  `/api/market/chart/{symbol}`.
+- The Portfolio page charts your five largest holdings and a search bar
+  shows any other stock, instead of one chart per stock ever traded.
+- New app icon: a simple grayscale bull's head with a dollar sign.
+
+### Changed — chart labels
+- Fibonacci and average-cost labels sit at the chart's left edge in
+  translucent yellow instead of covering the price axis on the right.
+- A chart refits its period when its window or panel changes width.
+- Company names lose a trailing comma from Yahoo's short name.
+
 ### Added — Finance Bull Mac app
 - `python -m trading_app.mac_bundle` builds `~/Applications/Finance Bull.app`,
   a native window (pywebview) with three tabs: **Portafolio** (every stock you

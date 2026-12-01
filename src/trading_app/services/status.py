@@ -225,7 +225,7 @@ def short_name(name: Optional[str]) -> Optional[str]:
     """``NVIDIA Corporation - Common Stock`` -> ``NVIDIA Corporation``."""
     if not name or not isinstance(name, str):
         return None
-    return _NAME_NOISE.sub("", name.strip()) or name.strip()
+    return _NAME_NOISE.sub("", name.strip()).strip().rstrip(",;").strip() or name.strip()
 
 
 def ranking_meta(paths: Paths) -> Dict[str, Dict[str, Any]]:
