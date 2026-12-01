@@ -17,6 +17,11 @@ this counter; releases before 0.0.12 were never tracked in this file.
   value. Tests hide real keys from the test process and never read the Keychain.
 - `GBM/` (broker PDFs kept next to the project) is git-ignored.
 
+### Fixed — CI on Python 3.9
+- The quality workflow runs on `ubuntu-24.04`: `ubuntu-latest` moved to 26.04,
+  which has no Python 3.9 for `actions/setup-python`, so the 3.9 job failed
+  before installing anything.
+
 ### Changed — short term for volatile stocks, long term for steady ones
 - Open lots are split by volatility (55% a year): volatile stocks get a
   short-term table (1 week, 2 weeks, 1 month, 3 months) and steady ones a
