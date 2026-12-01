@@ -83,7 +83,8 @@ when due). Results are kept in `data/app/recommendations/`.
 - With the app closed, a macOS system task does it: Finance Bull installs a
   LaunchAgent (`~/Library/LaunchAgents/local.financebull.daily.plist`) each
   time it opens, or updates it if the project moved. launchd runs the
-  `--if-due` check every hour at :25 and at login, and runs a check missed
+  `--if-due` check (`python -m trading_app.daily_task run`) every hour at :25
+  and at login, and runs a check missed
   during sleep when the Mac wakes. A check that has nothing to do reads one
   file and exits. Output goes to `data/app/daily-task.log`. The
   Recomendaciones tab shows whether the task is on.

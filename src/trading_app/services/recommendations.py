@@ -380,7 +380,7 @@ class DailyScheduler:
             time.sleep(self.every)
 
 
-def main() -> int:
+def main(argv=None) -> int:
     """``python -m trading_app.services.recommendations``: one run now (for a scheduled job)."""
     import argparse
 
@@ -390,7 +390,7 @@ def main() -> int:
     p.add_argument("--root", default=str(Path.cwd()))
     p.add_argument("--if-due", action="store_true",
                    help="only if a New York close has no run yet and the market is not open")
-    args = p.parse_args()
+    args = p.parse_args(argv)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     paths = default_paths(Path(args.root))
     if args.if_due and not due_in(paths.app_dir / "recommendations"):

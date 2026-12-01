@@ -29,10 +29,17 @@ class FakeLaunchctl:
 
 def test_the_task_runs_the_cheap_due_check_hourly(tmp_path):
     plist = dt.plist_for(tmp_path, Path("/venv/bin/python"))
-    assert plist["ProgramArguments"] == ["/venv/bin/python", "-m", "trading_app.services.recommendations",
-                                         "--root", str(tmp_path), "--if-due"]
+    assert plist["ProgramArguments"] == ["/venv/bin/python", "-m", "trading_app.daily_task", "run",
+                                         "--root", str(tmp_path)]
     assert plist["StartCalendarInterval"] == {"Minute": 25} and plist["RunAtLoad"] is True
     assert plist["StandardOutPath"].endswith("data/app/daily-task.log")
+
+
+def test_run_is_the_if_due_check(tmp_path, capsys):
+    (tmp_path / "data/app/recommendations").mkdir(parents=True)
+    (tmp_path / "data/app/recommendations/latest.json").write_text('{"generated_at": "2099-01-01T00:00:00Z"}')
+    assert dt.main(["run", "--root", str(tmp_path)]) == 0
+    assert "not due" in capsys.readouterr().out
 
 
 def test_install_then_unchanged_then_updated_when_the_project_moves(tmp_path):

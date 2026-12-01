@@ -5,8 +5,9 @@ after each New York close itself. This task covers the time it is closed:
 a LaunchAgent (``~/Library/LaunchAgents/local.financebull.daily.plist``)
 makes launchd run
 
-    python -m trading_app.services.recommendations --root <project> --if-due
+    python -m trading_app.daily_task run --root <project>
 
+(the same as ``python -m trading_app.services.recommendations --if-due``)
 every hour at :25 and when you log in. The command reads one file and exits
 unless a close has no run yet and the market is not open, so almost every
 check does nothing; hourly rather than at one fixed time so it keeps working
@@ -58,8 +59,7 @@ def plist_for(root: Path, python: Path) -> Dict[str, Any]:
     log = str(log_path(root))
     return {
         "Label": LABEL,
-        "ProgramArguments": [str(python), "-m", "trading_app.services.recommendations",
-                             "--root", str(root), "--if-due"],
+        "ProgramArguments": [str(python), "-m", "trading_app.daily_task", "run", "--root", str(root)],
         "WorkingDirectory": str(root),
         "StartCalendarInterval": {"Minute": 25},       # every hour at :25
         "RunAtLoad": True,
@@ -146,10 +146,15 @@ def status(root: Path, *, agents_dir: Path = AGENTS, platform: str = sys.platfor
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m trading_app.daily_task",
                                 description="The Finance Bull daily recommendations as a macOS system task.")
-    p.add_argument("action", choices=("on", "off", "status"))
+    p.add_argument("action", choices=("on", "off", "status", "run"),
+                   help="run = the check launchd runs: compute the recommendations if a close is due")
     p.add_argument("--root", default=str(PROJECT))
     p.add_argument("--python", default=sys.executable, help="interpreter the task runs (default: this one)")
     args = p.parse_args(argv)
+    if args.action == "run":
+        from .services.recommendations import main as recommend
+
+        return recommend(["--root", str(Path(args.root).resolve()), "--if-due"])
     if sys.platform != "darwin":
         print("The daily task is a macOS LaunchAgent; on other systems use cron or a scheduler.", file=sys.stderr)
         return 2
