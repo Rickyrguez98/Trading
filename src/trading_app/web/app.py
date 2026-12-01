@@ -9,6 +9,7 @@ Nothing here places orders or accepts broker credentials.
 from __future__ import annotations
 
 import importlib.util
+import threading
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -139,6 +140,11 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
     @app.get("/portfolio/executions.csv")
     def portfolio_executions_csv():
         return _csv(wf.portfolio.executions_csv(), f"trade_executions_{date.today():%Y%m%d}.csv")
+
+    @app.get("/mac", response_class=HTMLResponse)
+    def mac_desk(request: Request):
+        """The Mac app's window: Portafolio, Bolsa and Recomendaciones, refreshed every 10 seconds."""
+        return page(request, "mac.html", refresh_seconds=10)
 
     @app.get("/selection", response_class=HTMLResponse)
     def selection(request: Request):
@@ -342,6 +348,27 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
                                    for style, spec in STYLES.items()}, "symbols": outlooks,
                       "plans": pf.exit_plans(view, outlooks), "prognoses": pf.prognoses(view, outlooks),
                       "commission_rate": pf.commission_rate(view)})
+
+    @app.get("/api/live/portfolio")
+    def api_live_portfolio():
+        return clean(wf.live_portfolio())
+
+    @app.get("/api/live/market")
+    def api_live_market():
+        return clean(wf.live_market())
+
+    @app.get("/api/recommendations")
+    def api_recommendations():
+        return clean({"latest": wf.recommender.latest(), "running": wf.recommender.running,
+                      "due": wf.recommender.due()})
+
+    @app.post("/api/recommendations/run", status_code=202)
+    def api_recommendations_run():
+        if wf.recommender.running:
+            raise HTTPException(409, "a recommendation run is already in progress")
+        threading.Thread(target=lambda: wf.recommender.run(reason="requested on the page"),
+                         name="recommendations", daemon=True).start()
+        return {"started": True}
 
     @app.get("/api/portfolio/chart-data")
     def api_portfolio_chart_data():

@@ -22,12 +22,14 @@ from .market import (
     sector_payload,
 )
 from .paths import STRATEGIES, Paths, default_paths
+from .live import INDICES, LiveFeed
 from .portfolio import Portfolio, PortfolioError
+from .recommendations import DailyScheduler, Recommender
 from .settings import AppSettings, load_settings, save_settings
 
 __all__ = [
-    "InvalidRequest", "Job", "JobConflict", "MarketDataError", "Paths", "Portfolio", "PortfolioError", "STRATEGIES",
-    "WATCHLIST_MAX", "Workflow", "default_paths",
+    "DailyScheduler", "InvalidRequest", "Job", "JobConflict", "LiveFeed", "MarketDataError", "Paths", "Portfolio",
+    "PortfolioError", "Recommender", "STRATEGIES", "WATCHLIST_MAX", "Workflow", "default_paths",
 ]
 
 ALLOWED_UPLOADS = {".csv", ".pdf"}
@@ -38,11 +40,13 @@ WATCHLIST_MAX = 24
 
 class Workflow:
     def __init__(self, paths: Optional[Paths] = None, jobs: Optional[JobManager] = None,
-                 market: Optional[MarketData] = None) -> None:
+                 market: Optional[MarketData] = None, live: Optional["LiveFeed"] = None) -> None:
         self.paths = paths or default_paths()
         self.jobs = jobs or JobManager(self.paths.jobs_dir, cwd=self.paths.root)
         self.market = market or MarketData(self.paths.app_dir / "cache" / "market")
         self.portfolio = Portfolio(self.paths, self.market)
+        self.live = live or LiveFeed(self.market)
+        self.recommender = Recommender(self)
 
     # -- settings -------------------------------------------------------
     @property
@@ -244,6 +248,31 @@ class Workflow:
                 errors[name] = str(exc)
         return clean({"sectors": sectors, "names": names, "benchmark": "S&P 500" if benchmark is not None else None,
                       "errors": errors, "generated_at": generated_at()})
+
+    # -- live desk (Mac app) ---------------------------------------------
+    def live_portfolio(self) -> Dict[str, Any]:
+        """Every stock you hold, with its live price and its gain or loss."""
+        view = self.portfolio.view()
+        prices = self.live.snapshot(normalize_symbol(s) for s in view.open_symbols)
+        return self.portfolio.positions(view, {s: prices.get(normalize_symbol(s), {}) for s in view.open_symbols})
+
+    def live_market(self) -> Dict[str, Any]:
+        """Indices, currencies, your stocks and your watchlist, live."""
+        names = {i["symbol"]: i["name"] for i in INDICES}
+        owned = self.owned_symbols()
+        symbols = list(dict.fromkeys([i["symbol"] for i in INDICES] + owned + self.watchlist()))
+        prices = self.live.snapshot(symbols)
+        ranking = status.ranking_meta(self.paths)
+        ledger = {normalize_symbol(op.symbol): op.name for op in self.portfolio.view().open_operations} \
+            if self.portfolio.ledger_path.exists() else {}
+        rows = []
+        for s in symbols:
+            q = prices.get(s) or {}
+            name = (names.get(s) or status.short_name(self.market.cached_meta(s).get("name"))
+                    or (ranking.get(s) or {}).get("name") or ledger.get(s))
+            rows.append({"symbol": s, "name": name,
+                         "group": "index" if s in names else ("owned" if s in owned else "watchlist"), **q})
+        return {"rows": rows, "feed": self.live.status(), "generated_at": generated_at()}
 
     # -- reads ----------------------------------------------------------
     def dashboard(self) -> Dict[str, object]:

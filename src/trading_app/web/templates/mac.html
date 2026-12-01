@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Finance Bull</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/brand/favicon-32.png">
+  <script>try { var t = localStorage.getItem("fb.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="desk">
+<header class="top desk-top">
+  <div class="bar">
+    <span class="brand"><img src="/static/brand/logo-mark.webp" alt="" width="70" height="38">
+      <span><span class="word">Finance Bull</span><span class="tag">En vivo</span></span></span>
+    <nav class="desk-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="portafolio" class="on">Portafolio</button>
+      <button type="button" role="tab" data-tab="bolsa">Bolsa</button>
+      <button type="button" role="tab" data-tab="recomendaciones">Recomendaciones</button>
+    </nav>
+    <span class="live-status" id="live-status"><i class="dot"></i> conectando…</span>
+    <a class="theme-btn" href="/" title="La app completa: selección, asignación, monitor, gráficas">App completa</a>
+  </div>
+</header>
+
+<main class="desk-main">
+  <!-- ======================================================== PORTAFOLIO -->
+  <section data-panel="portafolio">
+    <div class="kpis">
+      <div class="kpi"><span class="label">Valor de mis acciones</span><span class="value" id="t-value">…</span>
+        <span class="meta" id="t-cost">costo …</span></div>
+      <div class="kpi"><span class="label">Ganancia / pérdida si vendo hoy</span><span class="value" id="t-pl">…</span>
+        <span class="meta" id="t-pl-pct">…</span></div>
+      <div class="kpi"><span class="label">Hoy</span><span class="value" id="t-day">…</span>
+        <span class="meta" id="t-count">…</span></div>
+      <div class="kpi"><span class="label">Ya realizado (ventas)</span><span class="value" id="t-real">…</span>
+        <span class="meta">operaciones cerradas</span></div>
+    </div>
+    <div class="table-wrap desk-table"><table id="pf">
+      <thead><tr><th>Acción</th><th class="num">Acciones</th><th class="num">Costo prom.</th><th class="num">Precio</th>
+        <th class="num">Hoy</th><th class="num">Valor</th><th class="num">Ganancia / pérdida</th><th class="num">%</th>
+        <th class="num">Peso</th></tr></thead>
+      <tbody><tr><td colspan="9" class="cc-name">Cargando…</td></tr></tbody>
+    </table></div>
+    <p class="fine">Precios de Yahoo Finance por streaming: cada operación en la bolsa llega al instante y esta tabla se
+      actualiza cada {{ refresh_seconds }} segundos. Fuera del horario de la bolsa se muestra el último precio. El costo
+      incluye tus comisiones; la ganancia "si vendo hoy" es antes de la comisión de venta. Tus acciones salen de tus
+      confirmaciones importadas (pestaña Portfolio de la app completa).</p>
+  </section>
+
+  <!-- ============================================================= BOLSA -->
+  <section data-panel="bolsa" hidden>
+    <form class="add" id="add-symbol" autocomplete="off">
+      <input id="add-input" maxlength="16" placeholder="Agregar a mi lista: AAPL, MSFT, WALMEX.MX" aria-label="Símbolo">
+      <button class="btn" type="submit">Agregar</button>
+    </form>
+    <div class="note bad" id="bolsa-msg" hidden></div>
+    <div class="table-wrap desk-table"><table id="mk">
+      <thead><tr><th>Símbolo</th><th>Nombre</th><th class="num">Precio</th><th class="num">Cambio</th>
+        <th class="num">Cambio %</th><th>Hora (Nueva York)</th><th>Fuente</th><th></th></tr></thead>
+      <tbody><tr><td colspan="8" class="cc-name">Cargando…</td></tr></tbody>
+    </table></div>
+    <p class="fine">Una sola conexión en vivo con Yahoo Finance; la tabla se refresca cada {{ refresh_seconds }} segundos
+      sin pedirle nada extra a Yahoo. "En vivo" = precio de la última operación; "cotización 5 min" = el último cierre de
+      5 minutos, para símbolos que no han operado desde que se abrió la conexión (p. ej. con la bolsa cerrada).</p>
+  </section>
+
+  <!-- =================================================== RECOMENDACIONES -->
+  <section data-panel="recomendaciones" hidden>
+    <div class="section-head">
+      <div>
+        <h2 id="rec-title">Recomendaciones</h2>
+        <p class="sub" id="rec-sub">Se calculan solas cada día al cerrar la bolsa de Nueva York (4:20 pm, hora de NY).</p>
+      </div>
+      <div class="actions"><button class="btn" id="rec-run" type="button">Calcular ahora</button></div>
+    </div>
+    <div class="note warn" id="rec-stale" hidden></div>
+    <h3 class="table-title">Vender o revisar <span class="cc-name">(acciones que tienes con pérdidas)</span></h3>
+    <div id="rec-sells" class="rec-list"><div class="empty">Sin calcular todavía.</div></div>
+    <h3 class="table-title">Comprar <span class="cc-name">(candidatos de tu selección que aún no tienes)</span></h3>
+    <div id="rec-buys" class="rec-list"><div class="empty">Sin calcular todavía.</div></div>
+    <div class="note" id="rec-disclaimer">
+      <strong>Cómo leer esto.</strong> Son señales estadísticas de los modelos de este proyecto, con su evidencia, no
+      asesoría financiera. <strong>La app no envía órdenes ni entra a tu cuenta de GBM</strong>: cada recomendación trae
+      los datos de la orden (acción, cantidad, tipo y precio) para que la captures tú en GBM si decides hacerlo.
+      Vender: lotes con al menos 15% de pérdida y sin una tendencia al alza comprobada; "vender" es la señal más firme
+      (tendencia a la baja comprobada, o su regla de tendencia —que le ganó a mantener en dos años— dice estar fuera),
+      "revisar" significa solo pérdida sin señal de recuperación. Comprar: las mejor calificadas de tu última selección
+      completa, sin tendencia a la baja comprobada ni más de 25% de años simulados en que pierdan la mitad; el precio
+      límite sugerido es la banda semanal inferior (una baja que ocurre en más o menos la mitad de las semanas).
+    </div>
+  </section>
+</main>
+<script src="/static/mac.js"></script>
+</body>
+</html>

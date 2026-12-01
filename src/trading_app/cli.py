@@ -57,7 +57,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     load_secrets()   # keys kept encrypted in the macOS Keychain; the jobs inherit them through the environment
 
-    app = create_app(Workflow(default_paths(root)))
+    wf = Workflow(default_paths(root))
+    app = create_app(wf)
+    from .services import DailyScheduler
+
+    DailyScheduler(wf.recommender).start()      # tomorrow's recommendations after each New York close
     url = f"http://{args.host}:{args.port}/"
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()

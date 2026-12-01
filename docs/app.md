@@ -47,6 +47,44 @@ configs and output files as the CLIs. Keys in `.env` (`FINNHUB_API_KEY`,
 `IBKR_FLEX_TOKEN`, `IBKR_FLEX_QUERY_ID`) are loaded at start-up and reach the
 jobs through the environment; the app never asks for them.
 
+## The Mac app (Finance Bull)
+
+```bash
+pip install -e ".[dev,pdf,app,desktop]"     # once: adds pywebview for the native window
+python -m trading_app.mac_bundle            # builds ~/Applications/Finance Bull.app
+```
+
+Open **Finance Bull** from Launchpad or Spotlight, or drag it to the Dock. It
+starts the app's local server (or reuses the one already running on port
+8765) and opens a native window with three tabs, in Spanish:
+
+| Tab | What it shows |
+|---|---|
+| **Portafolio** | Every stock you hold — shares, average cost, live price, today's move, value, gain or loss in dollars and percent, weight — with totals and what you have already realised. Refreshed every 10 seconds. |
+| **Bolsa** | Indices and currencies (S&P 500, Nasdaq, Dow Jones, VIX, USD/MXN, EUR/USD, Bitcoin), your stocks and your watchlist, live, refreshed every 10 seconds; add or remove symbols. |
+| **Recomendaciones** | After each New York close, the next session's sell candidates (your lots at least 15% below cost with no validated uptrend; "sell" when a validated downtrend or a trend rule that beat holding says out, "review" otherwise) and buy candidates (the best-ranked stocks you do not own, without a validated downtrend or a high chance of halving, with a suggested limit). Each has its evidence and the order's details to copy. |
+
+**Live prices without hammering Yahoo.** The server keeps one streaming
+connection to Yahoo Finance (`wss://streamer.finance.yahoo.com`, via
+yfinance's `WebSocket`): every trade of a subscribed symbol is pushed, so the
+10-second refresh reads prices from memory and sends Yahoo nothing. A symbol
+that has not traded since the stream opened (often the indices, or anything
+outside market hours) shows the last 5-minute quote, labelled as such.
+
+**Daily run.** While the app (or `trading-app`) is open, a scheduler checks
+every five minutes and runs the recommendations once per session after
+4:20 pm New York time, whatever your Mac's time zone. Run it by hand from the
+tab, or from a terminal with `python -m trading_app.services.recommendations`
+(`--if-due` runs it only when due, for a scheduled job). Results are kept in
+`data/app/recommendations/`.
+
+**What it does not do.** It never places, changes or cancels an order and
+never signs in to a broker: GBM offers no public API for clients, and
+automating a broker login is out of scope for this project. Each
+recommendation carries the order's details (stock, quantity, type, price) to
+copy into GBM yourself. Recommendations are statistical signals from this
+project's models, with their evidence — not financial advice.
+
 ## Pages
 
 | Page | What you do there |

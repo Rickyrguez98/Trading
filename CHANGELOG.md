@@ -9,6 +9,19 @@ this counter; releases before 0.0.12 were never tracked in this file.
 
 ## [Unreleased]
 
+### Added — Finance Bull Mac app
+- `python -m trading_app.mac_bundle` builds `~/Applications/Finance Bull.app`,
+  a native window (pywebview) with three tabs: **Portafolio** (every stock you
+  hold with live price and gain or loss), **Bolsa** (indices, currencies, your
+  stocks and watchlist) — both refreshed every 10 seconds — and
+  **Recomendaciones**.
+- Live prices come from one streaming connection to Yahoo Finance
+  (yfinance `WebSocket`); quiet symbols fall back to the 5-minute quote.
+- Daily recommendations after each New York close: sell candidates among your
+  losing lots and buy candidates from the latest ranking, each with evidence
+  and the order's details to copy into GBM. The app places no orders and never
+  signs in to a broker.
+
 ### Added — API keys encrypted in the macOS Keychain
 - `trading_common.secrets`: the app, `trading-us-equities` and `trading-monitor`
   read any API key missing from the environment or `.env` from the macOS
