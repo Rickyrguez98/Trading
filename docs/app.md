@@ -71,12 +71,24 @@ yfinance's `WebSocket`): every trade of a subscribed symbol is pushed, so the
 that has not traded since the stream opened (often the indices, or anything
 outside market hours) shows the last 5-minute quote, labelled as such.
 
-**Daily run.** While the app (or `trading-app`) is open, a scheduler checks
-every five minutes and runs the recommendations once per session after
-4:20 pm New York time, whatever your Mac's time zone. Run it by hand from the
-tab, or from a terminal with `python -m trading_app.services.recommendations`
-(`--if-due` runs it only when due, for a scheduled job). Results are kept in
-`data/app/recommendations/`.
+**Daily run.** The recommendations run once for every New York close
+(4:20 pm New York time on weekdays, whatever your Mac's time zone). A close
+that was missed (the Mac asleep or off) is caught up at the next chance, but
+never while the market is open. Only one run happens at a time, even across
+processes. Run it by hand from the tab, or from a terminal with
+`python -m trading_app.services.recommendations` (`--if-due` runs it only
+when due). Results are kept in `data/app/recommendations/`.
+
+- While the app (or `trading-app`) is open, it checks every five minutes.
+- With the app closed, a macOS system task does it: Finance Bull installs a
+  LaunchAgent (`~/Library/LaunchAgents/local.financebull.daily.plist`) each
+  time it opens, or updates it if the project moved. launchd runs the
+  `--if-due` check every hour at :25 and at login, and runs a check missed
+  during sleep when the Mac wakes. A check that has nothing to do reads one
+  file and exits. Output goes to `data/app/daily-task.log`. The
+  Recomendaciones tab shows whether the task is on.
+- `python -m trading_app.daily_task status | off | on`: `off` removes the
+  task, and the app will not reinstall it until you run `on`.
 
 **What it does not do.** It never places, changes or cancels an order and
 never signs in to a broker: GBM offers no public API for clients, and

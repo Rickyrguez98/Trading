@@ -125,17 +125,46 @@ def test_positions_add_up_lots_per_stock(wf):
 # Recomendaciones
 # ---------------------------------------------------------------------------
 
-def test_runs_once_after_each_new_york_close(wf):
+def test_runs_once_per_new_york_close_and_catches_up_a_missed_one(wf):
     rec = wf.recommender
     from zoneinfo import ZoneInfo
 
     ny = ZoneInfo("America/New_York")
-    assert not rec.due(datetime(2026, 12, 1, 15, 59, tzinfo=ny))              # still open
-    assert rec.due(datetime(2026, 12, 1, 16, 25, tzinfo=ny))
-    assert not rec.due(datetime(2026, 12, 5, 17, 0, tzinfo=ny))               # Saturday
+    assert not rec.due(datetime(2026, 12, 1, 15, 59, tzinfo=ny))              # market open: never mid-session
+    assert rec.due(datetime(2026, 12, 1, 16, 25, tzinfo=ny))                  # closed, no run yet
+    assert rec.due(datetime(2026, 12, 5, 17, 0, tzinfo=ny))                   # Saturday: Friday's close missed
     rec.dir.mkdir(parents=True, exist_ok=True)
-    (rec.dir / "latest.json").write_text(json.dumps({"run_date_ny": "2026-12-01"}))
-    assert not rec.due(datetime(2026, 12, 1, 18, 0, tzinfo=ny))               # already done today
+    (rec.dir / "latest.json").write_text(json.dumps({"generated_at": "2026-12-01T21:30:00Z"}))  # 4:30 pm NY
+    assert not rec.due(datetime(2026, 12, 1, 18, 0, tzinfo=ny))               # done for today's close
+    assert not rec.due(datetime(2026, 12, 2, 8, 0, tzinfo=ny))                # next morning: still covered
+    assert rec.due(datetime(2026, 12, 3, 7, 0, tzinfo=ny))                    # Dec 2 missed (Mac off): catch up
+    assert not rec.due(datetime(2026, 12, 3, 11, 0, tzinfo=ny))               # ...but not once the market opens
+    (rec.dir / "latest.json").write_text(json.dumps({"generated_at": "2026-12-03T12:00:00Z"}))  # 7 am catch-up
+    assert not rec.due(datetime(2026, 12, 3, 9, 0, tzinfo=ny))
+    assert rec.due(datetime(2026, 12, 3, 16, 30, tzinfo=ny))                  # that day's own close is new
+    assert rec.due(datetime(2026, 12, 3, 12, 0) .replace(hour=17))            # naive times are New York times
+
+
+def test_one_run_at_a_time_across_processes(wf):
+    from trading_app.services.recommendations import _exclusive, last_close
+
+    lock = wf.recommender.dir / ".run.lock"
+    with _exclusive(lock) as first, _exclusive(lock) as second:               # flock: a second open is refused
+        assert first and not second
+        with pytest.raises(RuntimeError, match="another Finance Bull process"):
+            wf.recommender.run(reason="test")
+    assert not wf.recommender.running
+    wf.recommender.dir.mkdir(parents=True, exist_ok=True)
+    (wf.recommender.dir / "latest.json").write_text(json.dumps({"generated_at": "2099-01-01T00:00:00Z"}))
+    assert wf.recommender.run(reason="test", if_due=True) is None             # nothing due: no work done
+    marker = wf.recommender.dir / ".running"
+    marker.write_text(json.dumps({"pid": 999999}))                            # a crashed run's leftover
+    assert not wf.recommender.busy()
+    import os
+
+    marker.write_text(json.dumps({"pid": os.getppid()}))                      # a live process
+    assert wf.recommender.busy()
+    assert last_close(datetime(2026, 12, 7, 8, 0)).isoformat() == "2026-12-04"  # Monday morning -> Friday
 
 
 def test_losing_lots_become_sell_candidates_and_winners_do_not(wf, monkeypatch):
@@ -197,7 +226,8 @@ def test_desk_page_and_apis(client, wf):
     m = client.get("/api/live/market").json()
     groups = {r["symbol"]: r["group"] for r in m["rows"]}
     assert groups["^GSPC"] == "index" and groups["AAPL"] == "owned" and "feed" in m
-    assert client.get("/api/recommendations").json()["latest"] is None
+    recs = client.get("/api/recommendations").json()
+    assert recs["latest"] is None and "state" in recs["daily_task"]
     assert client.post("/api/recommendations/run").status_code == 202
     wf.fake_ws.close()
 

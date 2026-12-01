@@ -2,7 +2,9 @@
 
 ``python -m trading_app.desktop`` starts the app's server on 127.0.0.1 (or
 reuses one already running on that port), starts the daily recommendations
-scheduler and the live Yahoo stream, and opens a native macOS window
+scheduler and the live Yahoo stream, installs or updates the macOS daily task
+that runs the recommendations while the app is closed (``trading_app.daily_task``;
+turn it off with ``python -m trading_app.daily_task off``), and opens a native macOS window
 (pywebview, i.e. WebKit) on the desk page: Portafolio, Bolsa,
 Recomendaciones. Closing the window quits the app.
 
@@ -87,6 +89,13 @@ def main(argv=None) -> int:
                 break
             time.sleep(0.1)
 
+    def _daily_task() -> None:
+        from .daily_task import ensure
+
+        logger.info("daily task (runs the recommendations with the app closed): %s",
+                    ensure(root, Path(sys.executable)))
+
+    threading.Thread(target=_daily_task, name="daily-task", daemon=True).start()
     _brand_the_process(root / "src/trading_app/web/static/brand/app-icon.png")
     webview.create_window("Finance Bull", url, width=1440, height=920, min_size=(960, 640))
     webview.start()

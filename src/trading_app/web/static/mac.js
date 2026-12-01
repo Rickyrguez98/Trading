@@ -154,8 +154,19 @@
     });
     return b;
   }
+  var TASK = {
+    on: "Tarea diaria del sistema activa: calcula al cierre aunque la app esté cerrada; si la Mac estaba apagada o " +
+        "dormida, lo pone al día en cuanto puede (nunca con la bolsa abierta).",
+    off: "Tarea diaria del sistema apagada: solo se calcula con la app abierta. " +
+         "Para activarla: python -m trading_app.daily_task on",
+    missing: "Tarea diaria del sistema aún no instalada: se instala al abrir la app de Mac.",
+    elsewhere: "La tarea diaria del sistema apunta a otra carpeta del proyecto: se corrige al abrir la app de Mac."
+  };
   function renderRecs(d) {
     var r = d.latest;
+    var task = d.daily_task && TASK[d.daily_task.state];
+    $("rec-task").hidden = !task;
+    $("rec-task").textContent = task || "";
     $("rec-run").disabled = !!d.running;
     $("rec-run").textContent = d.running ? "Calculando…" : "Calcular ahora";
     if (!r) {

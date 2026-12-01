@@ -359,12 +359,14 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
 
     @app.get("/api/recommendations")
     def api_recommendations():
-        return clean({"latest": wf.recommender.latest(), "running": wf.recommender.running,
-                      "due": wf.recommender.due()})
+        from ..daily_task import status as daily_task_status
+
+        return clean({"latest": wf.recommender.latest(), "running": wf.recommender.busy(),
+                      "due": wf.recommender.due(), "daily_task": daily_task_status(wf.paths.root)})
 
     @app.post("/api/recommendations/run", status_code=202)
     def api_recommendations_run():
-        if wf.recommender.running:
+        if wf.recommender.busy():
             raise HTTPException(409, "a recommendation run is already in progress")
         threading.Thread(target=lambda: wf.recommender.run(reason="requested on the page"),
                          name="recommendations", daemon=True).start()

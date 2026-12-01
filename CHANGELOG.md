@@ -21,6 +21,11 @@ this counter; releases before 0.0.12 were never tracked in this file.
   losing lots and buy candidates from the latest ranking, each with evidence
   and the order's details to copy into GBM. The app places no orders and never
   signs in to a broker.
+- The daily run also happens with the app closed: the app installs a macOS
+  LaunchAgent that runs the cheap `--if-due` check hourly
+  (`python -m trading_app.daily_task status | off | on`). A missed close is
+  caught up at the next chance, never during market hours, and one run at a
+  time is enforced across processes with a file lock.
 
 ### Added — API keys encrypted in the macOS Keychain
 - `trading_common.secrets`: the app, `trading-us-equities` and `trading-monitor`

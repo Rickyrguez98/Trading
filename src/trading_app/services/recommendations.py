@@ -22,14 +22,23 @@ fundamentals behind it are then out of date.
 The run is recorded in ``data/app/recommendations/`` (one file per session
 plus ``latest.json``), so the page shows the last run instantly and history
 is kept.
+
+**When it runs.** Once for every New York close (4:20 pm New York time on
+weekdays). A close that was missed -- the Mac was asleep or off, or the app
+closed -- is caught up at the next chance, but never while the market is
+open, since mid-session prices would mix into a run meant for the close.
+Only one run happens at a time, even across processes (the app and the
+macOS daily task, see ``trading_app.daily_task``).
 """
 from __future__ import annotations
 
 import json
 import logging
 import math
+import os
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -47,16 +56,106 @@ LOSS_REVIEW_PCT = -15.0          # a lot at least this far below its cost is rev
 BUY_CANDIDATES = 10              # top-ranked stocks looked at for new purchases
 MAX_HALVING = 0.25               # skip a buy whose simulated year halves more often than this
 CLOSE_ET = (16, 20)              # run once the regular session has closed (4:20 pm New York time)
+OPEN_ET = (9, 30)                # from the open until CLOSE_ET no catch-up run starts
 RANKING_MAX_AGE_DAYS = 30
 
 
-def _new_york_now() -> datetime:
+def _new_york() -> timezone:
     try:
         from zoneinfo import ZoneInfo
 
-        return datetime.now(ZoneInfo("America/New_York"))
+        return ZoneInfo("America/New_York")
     except Exception:  # noqa: BLE001 - zoneinfo without tz data: fall back to UTC-5
-        return datetime.now(timezone(timedelta(hours=-5)))
+        return timezone(timedelta(hours=-5))
+
+
+def _new_york_now() -> datetime:
+    return datetime.now(_new_york())
+
+
+def _in_new_york(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=_new_york()) if dt.tzinfo is None else dt.astimezone(_new_york())
+
+
+def last_close(now: datetime) -> date:
+    """The latest weekday whose close (CLOSE_ET, New York time) has passed at ``now``."""
+    now = _in_new_york(now)
+    d = now.date()
+    if d.weekday() < 5 and (now.hour, now.minute) >= CLOSE_ET:
+        return d
+    d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def market_open(now: datetime) -> bool:
+    now = _in_new_york(now)
+    return now.weekday() < 5 and OPEN_ET <= (now.hour, now.minute) < CLOSE_ET
+
+
+def covered_close(run: Optional[Dict[str, Any]]) -> Optional[date]:
+    """The close a saved run was computed after."""
+    if not run:
+        return None
+    try:
+        when = datetime.strptime(run["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return last_close(when)
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        return date.fromisoformat(run["run_date_ny"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _read_latest(directory: Path) -> Optional[Dict[str, Any]]:
+    try:
+        return json.loads((directory / "latest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def due_in(directory: Path, now: Optional[datetime] = None) -> bool:
+    """A close has no run yet, and the market is not open (cheap: reads one file)."""
+    now = _in_new_york(now) if now else _new_york_now()
+    if market_open(now):
+        return False
+    covered = covered_close(_read_latest(directory))
+    return covered is None or covered < last_close(now)
+
+
+@contextmanager
+def _exclusive(path: Path):
+    """A lock held across processes for the duration of the block; yields False if someone else has it."""
+    try:
+        import fcntl
+    except ImportError:  # not POSIX: in-process lock only
+        yield True
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 class Recommender:
@@ -68,34 +167,48 @@ class Recommender:
 
     # ------------------------------------------------------------- results
     def latest(self) -> Optional[Dict[str, Any]]:
-        try:
-            return json.loads((self.dir / "latest.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
+        return _read_latest(self.dir)
 
     def due(self, now: Optional[datetime] = None) -> bool:
-        """After today's New York close (weekdays), and no run yet for the latest session."""
-        now = now or _new_york_now()
-        if now.weekday() >= 5 or (now.hour, now.minute) < CLOSE_ET:
+        """A New York close has no run yet and the market is not open (see the module notes)."""
+        return due_in(self.dir, now)
+
+    def busy(self) -> bool:
+        """A run is in progress here or in another Finance Bull process."""
+        if self.running:
+            return True
+        try:
+            pid = int(json.loads((self.dir / ".running").read_text(encoding="utf-8"))["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
             return False
-        last = self.latest()
-        return not last or last.get("run_date_ny") != now.date().isoformat()
+        return pid != os.getpid() and _pid_alive(pid)
 
     # ----------------------------------------------------------------- run
-    def run(self, *, reason: str = "manual") -> Dict[str, Any]:
+    def run(self, *, reason: str = "manual", if_due: bool = False) -> Optional[Dict[str, Any]]:
+        """Compute and save a run. With ``if_due``, only if one is due (checked under the lock): else None."""
         with self._lock:
             if self.running:
                 raise RuntimeError("a recommendation run is already in progress")
             self.running = True
-        started = time.time()
         try:
-            result = self._compute()
-            result.update(reason=reason, seconds=round(time.time() - started, 1))
             self.dir.mkdir(parents=True, exist_ok=True)
-            text = json.dumps(result, default=_json_default)
-            (self.dir / f"{result['session']}.json").write_text(text, encoding="utf-8")
-            (self.dir / "latest.json").write_text(text, encoding="utf-8")
-            return result
+            with _exclusive(self.dir / ".run.lock") as mine:
+                if not mine:
+                    raise RuntimeError("a recommendation run is already in progress in another Finance Bull process")
+                if if_due and not self.due():
+                    return None
+                marker = self.dir / ".running"
+                marker.write_text(json.dumps({"pid": os.getpid(), "reason": reason}), encoding="utf-8")
+                started = time.time()
+                try:
+                    result = self._compute()
+                    result.update(reason=reason, seconds=round(time.time() - started, 1))
+                    text = json.dumps(result, default=_json_default)
+                    (self.dir / f"{result['session']}.json").write_text(text, encoding="utf-8")
+                    (self.dir / "latest.json").write_text(text, encoding="utf-8")
+                    return result
+                finally:
+                    marker.unlink(missing_ok=True)
         finally:
             self.running = False
 
@@ -117,7 +230,7 @@ class Recommender:
         return {
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "run_date_ny": now_ny.date().isoformat(), "session": session or now_ny.date().isoformat(),
-            "for_session": _next_weekday(now_ny.date()).isoformat(),
+            "for_session": _next_weekday(last_close(now_ny)).isoformat(),
             "sells": sells, "buys": buys, "holdings_reviewed": len(view.open_operations),
             "loss_review_pct": LOSS_REVIEW_PCT,
             "ranking": {"generated_at": ranking.generated_at, "age_days": ranking.age_days,
@@ -241,7 +354,7 @@ def _json_default(o):
 
 
 class DailyScheduler:
-    """Checks every few minutes whether the market has closed and today's run is missing."""
+    """Checks every few minutes whether a close is missing its run (the app does this while open)."""
 
     def __init__(self, recommender: Recommender, *, every_seconds: int = 300) -> None:
         self.rec = recommender
@@ -257,9 +370,11 @@ class DailyScheduler:
     def _loop(self) -> None:
         while True:
             try:
-                if self.rec.due() and not self.rec.running:
-                    logger.info("market closed: computing tomorrow's recommendations")
-                    self.rec.run(reason="after the close")
+                if self.rec.due() and not self.rec.busy():
+                    logger.info("market closed: computing the next session's recommendations")
+                    self.rec.run(reason="after the close", if_due=True)
+            except RuntimeError as exc:                     # the other process got there first
+                logger.info("daily recommendations: %s", exc)
             except Exception as exc:  # noqa: BLE001 - try again at the next check
                 logger.warning("daily recommendations failed: %s", exc)
             time.sleep(self.every)
@@ -273,8 +388,14 @@ def main() -> int:
 
     p = argparse.ArgumentParser(description="Compute the next session's buy and sell candidates.")
     p.add_argument("--root", default=str(Path.cwd()))
-    p.add_argument("--if-due", action="store_true", help="only after the New York close, once per session")
+    p.add_argument("--if-due", action="store_true",
+                   help="only if a New York close has no run yet and the market is not open")
     args = p.parse_args()
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    paths = default_paths(Path(args.root))
+    if args.if_due and not due_in(paths.app_dir / "recommendations"):
+        print(f"{stamp} not due: the last close already has its run, or the market is open")
+        return 0
     try:
         from dotenv import load_dotenv
 
@@ -284,12 +405,16 @@ def main() -> int:
     from trading_common.secrets import load_secrets
 
     load_secrets()
-    rec = Recommender(Workflow(default_paths(Path(args.root))))
-    if args.if_due and not rec.due():
-        print("not due: the New York session has not closed yet, or today's run exists")
+    rec = Recommender(Workflow(paths))
+    try:
+        r = rec.run(reason="scheduled" if args.if_due else "command line", if_due=args.if_due)
+    except RuntimeError as exc:
+        print(f"{stamp} skipped: {exc}")
         return 0
-    r = rec.run(reason="scheduled" if args.if_due else "command line")
-    print(f"session {r['session']}: {len(r['sells'])} sell candidate(s), "
+    if r is None:
+        print(f"{stamp} not due: another process just ran it")
+        return 0
+    print(f"{stamp} session {r['session']}: {len(r['sells'])} sell candidate(s), "
           f"{sum(1 for b in r['buys'] if not b['skip'])} buy candidate(s) in {r['seconds']}s")
     return 0
 
