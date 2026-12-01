@@ -77,3 +77,6 @@ logs/
 .env.local
 *.key
 *.pem
+
+# Broker statements and confirmations kept next to the project (personal data)
+GBM/

@@ -27,6 +27,21 @@ trading-app                               # opens http://127.0.0.1:8765
 ```
 
 `trading-app --port 9000` changes the port; `--no-browser` skips opening a tab.
+
+**Keeping API keys encrypted.** Instead of writing a key in `.env` in plain
+text, store it in the macOS Keychain, where it is encrypted and opens only for
+your logged-in account:
+
+```bash
+security add-generic-password -s trading-app -a NEWSAPI_AI_KEY -w   # asks for the key at a hidden prompt
+python -m trading_common.secrets                                     # where each key comes from (never its value)
+```
+
+The app and the CLIs fill in any key missing from the environment or `.env`
+from the Keychain at start-up, and the jobs they start inherit it. A value in
+`.env` still wins, so delete the plain-text line once the key is in the
+Keychain. The test suite never sees your keys (they are hidden from the test
+process, not deleted) and never reads the Keychain.
 Run it from the project folder (or pass `--root`), because it reads the same
 configs and output files as the CLIs. Keys in `.env` (`FINNHUB_API_KEY`,
 `IBKR_FLEX_TOKEN`, `IBKR_FLEX_QUERY_ID`) are loaded at start-up and reach the

@@ -53,6 +53,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         load_dotenv(root / ".env")
     except ImportError:  # pragma: no cover - python-dotenv is a core dependency
         pass
+    from trading_common.secrets import load_secrets
+
+    load_secrets()   # keys kept encrypted in the macOS Keychain; the jobs inherit them through the environment
 
     app = create_app(Workflow(default_paths(root)))
     url = f"http://{args.host}:{args.port}/"

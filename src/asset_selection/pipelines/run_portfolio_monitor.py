@@ -382,6 +382,9 @@ def _ensure(path: str) -> Path:
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_arg_parser().parse_args(argv)
     configure_logging(args.log_level or "INFO")
+    from trading_common.secrets import load_secrets
+
+    load_secrets()                       # IBKR / news keys kept encrypted in the macOS Keychain, if any
     try:
         cfg = load_config(args.config)
     except (MonitoringConfigError, FileNotFoundError) as exc:
