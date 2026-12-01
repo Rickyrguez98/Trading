@@ -69,7 +69,7 @@
       tb.appendChild(tr0);
     }
     d.rows.forEach(function (r) {
-      var tr = h("tr");
+      var tr = h("tr", "clickable"); tr.setAttribute("data-symbol", r.symbol); tr.title = "Ver gráfica, riesgo y noticias";
       var name = h("td"); name.appendChild(h("strong", null, r.symbol)); name.appendChild(h("div", "cc-name", r.name || ""));
       tr.appendChild(name);
       cell(tr, num(r.shares, r.shares % 1 ? 4 : 0), "num");
@@ -104,7 +104,9 @@
       if (!rows.length) return;
       var head = h("tr", "group-row"); cell(head, GROUPS[g]).colSpan = 8; tb.appendChild(head);
       rows.forEach(function (r) {
-        var tr = h("tr");
+        var tr = h("tr", "clickable" + (r.symbol === ins.symbol ? " sel" : ""));
+        tr.setAttribute("data-symbol", r.symbol); tr.title = "Ver gráfica, riesgo y noticias";
+        if (r.symbol === ins.symbol && r.price != null) livePrice(r.price, r.change_pct);
         cell(tr, r.symbol, "strong");
         cell(tr, r.name || "", "cc-name");
         var p = cell(tr, price(r.price), "num live-price"); flash(p, r.symbol, r.price);
@@ -144,6 +146,11 @@
     var qty = o.shares != null ? num(o.shares, o.shares % 1 ? 8 : 0) + " acciones" : "cantidad: la que decidas";
     var kind = o.type === "limit" ? "orden límite a " + price(o.limit) : "a mercado";
     return side + " " + symbol + " · " + qty + " · " + kind;
+  }
+  function symLink(symbol, text) {
+    var b = h("button", "sym-link", text); b.type = "button"; b.title = "Ver gráfica, riesgo y noticias de " + symbol;
+    b.addEventListener("click", function () { lookAt(symbol); });
+    return b;
   }
   function copyButton(text) {
     var b = h("button", "btn ghost small", "Copiar orden");
@@ -194,7 +201,7 @@
     r.sells.forEach(function (x) {
       var card = h("article", "rec-card " + (x.strength === "sell" ? "sell" : "review"));
       var top = h("div", "rec-top");
-      top.appendChild(h("strong", null, x.symbol));
+      top.appendChild(symLink(x.symbol, x.symbol));
       top.appendChild(h("span", "badge " + (x.strength === "sell" ? "bad" : "warn"), x.strength === "sell" ? "vender" : "revisar"));
       top.appendChild(h("span", "num " + tone(x.pl), usd(x.pl, true) + " (" + pct(x.pl_pct) + ")"));
       card.appendChild(top);
@@ -211,7 +218,7 @@
     r.buys.forEach(function (x) {
       var card = h("article", "rec-card " + (x.skip ? "skip" : "buy"));
       var top = h("div", "rec-top");
-      top.appendChild(h("strong", null, "#" + x.rank + " " + x.symbol));
+      top.appendChild(symLink(x.symbol, "#" + x.rank + " " + x.symbol));
       top.appendChild(h("span", "cc-name", (x.name || "") + (x.sector ? " · " + x.sector : "")));
       top.appendChild(h("span", "badge " + (x.skip ? "" : x.strength === "validated uptrend" ? "ok" : "gold"),
         x.skip ? "descartada" : x.strength === "validated uptrend" ? "tendencia al alza comprobada" : "solo por ranking"));
@@ -261,6 +268,324 @@
     }).catch(function (e) { $("rec-sub").textContent = "No se pudo leer: " + e.message; });
   }
 
+  // -------------------------------------------------------------- insight
+  // One stock, opened from Bolsa (or Portafolio / Recomendaciones): a year of candles with
+  // Bollinger bands, the model's outlook in words, risk statistics and a week of news.
+  var LC = window.LightweightCharts, FB = window.FBChart;
+  var HZ = { 5: "1 semana", 10: "2 semanas", 21: "1 mes", 63: "3 meses", 126: "6 meses", 252: "1 año" };
+  var ins = { symbol: null, token: 0, chart: null, data: null, range: "1y",
+              ind: { bb: true, sma: true, vol: true, rsi: false } };
+  try {
+    Object.assign(ins.ind, JSON.parse(localStorage.getItem("fb.desk.ind") || "{}"));
+    ins.range = localStorage.getItem("fb.desk.range") || "1y";
+  } catch (e) { /* private mode */ }
+  function colors() { return FB.colors(); }
+  function alpha(hex, a) { return FB.alpha(hex, a); }
+  function para(box, text, cls) { box.appendChild(h("p", cls, text)); }
+  function ago(iso) {
+    var s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (s < 3600) return "hace " + Math.max(1, Math.round(s / 60)) + " min";
+    if (s < 86400) return "hace " + Math.round(s / 3600) + " h";
+    var d = Math.round(s / 86400);
+    return "hace " + d + (d === 1 ? " día" : " días");
+  }
+
+  function openInsight(symbol) {
+    if (!symbol) return;
+    ins.symbol = symbol; ins.currency = null; ins.data = null;
+    try { localStorage.setItem("fb.desk.symbol", symbol); } catch (e) { /* private mode */ }
+    var token = ++ins.token, q = encodeURIComponent(symbol);
+    $("insight").hidden = false;
+    $("in-sym").textContent = symbol; $("in-name").textContent = ""; $("in-sector").hidden = true;
+    $("in-px").textContent = "…"; $("in-day").textContent = ""; $("in-1y").textContent = ""; $("in-ohlc").textContent = "";
+    disposeChart();
+    $("in-chart").textContent = ""; $("in-chart").appendChild(h("div", "empty", "Cargando la gráfica…"));
+    $("in-explain").textContent = ""; para($("in-explain"), "Calculando… la primera vez puede tardar unos segundos.", "cc-name");
+    $("in-horizons").hidden = true; $("in-metrics").textContent = "";
+    $("in-news").textContent = ""; $("in-news-src").textContent = "";
+    $("in-news-sum").textContent = ""; $("in-news-sum").appendChild(h("span", "cc-name", "Buscando noticias…"));
+    markSelected();
+    $("insight").scrollIntoView({ behavior: "smooth", block: "start" });
+    loadChart(token);
+    api("/api/desk/analysis/" + q).then(function (d) { if (token === ins.token) fillAnalysis(d); }).catch(function (e) {
+      if (token !== ins.token) return;
+      $("in-explain").textContent = ""; para($("in-explain"), "No se pudo calcular: " + e.message, "neg");
+    });
+    api("/api/desk/news/" + q).then(function (d) { if (token === ins.token) fillNews(d); }).catch(function (e) {
+      if (token !== ins.token) return;
+      $("in-news-sum").textContent = ""; $("in-news-sum").appendChild(h("span", "cc-name", "Sin noticias: " + e.message));
+    });
+  }
+  function loadChart(token) {
+    var sym = ins.symbol;
+    api("/api/market/chart/" + encodeURIComponent(sym) + "?range=" + ins.range).then(function (d) {
+      if (token !== ins.token) return;
+      ins.data = d; fillHead(d); drawChart();
+    }).catch(function (e) {
+      if (token !== ins.token) return;
+      disposeChart();
+      $("in-chart").textContent = ""; $("in-chart").appendChild(h("div", "empty", "Sin gráfica: " + e.message));
+    });
+  }
+  FB.RANGES.forEach(function (r) {
+    var b = h("button", null, r.es); b.type = "button"; b.setAttribute("data-range", r.key);
+    b.title = { "1d": "La sesión de hoy, velas de 5 minutos", "1w": "Las últimas 5 sesiones, velas de 30 minutos",
+                "3y": "Velas semanales (promedios y bandas diarios)", "5y": "Velas semanales (promedios y bandas diarios)" }[r.key]
+              || "Velas diarias";
+    b.addEventListener("click", function () {
+      ins.range = r.key;
+      try { localStorage.setItem("fb.desk.range", r.key); } catch (e) { /* private mode */ }
+      markRanges();
+      if (ins.symbol) loadChart(ins.token);
+    });
+    $("in-ranges").appendChild(b);
+  });
+  function markRanges() {
+    Array.prototype.forEach.call($("in-ranges").querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-range") === ins.range);
+    });
+  }
+  markRanges();
+  $("look-symbol").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var v = $("look-input").value.trim().toUpperCase();
+    if (v) { openInsight(v); $("look-input").select(); }
+  });
+  function closeInsight() {
+    ins.symbol = null; ins.token++;
+    try { localStorage.removeItem("fb.desk.symbol"); } catch (e) { /* private mode */ }
+    disposeChart();
+    $("insight").hidden = true;
+    markSelected();
+  }
+  $("in-close").addEventListener("click", closeInsight);
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && ins.symbol) closeInsight(); });
+  function markSelected() {
+    Array.prototype.forEach.call(document.querySelectorAll("#mk tr[data-symbol]"), function (tr) {
+      tr.classList.toggle("sel", tr.getAttribute("data-symbol") === ins.symbol);
+    });
+  }
+  function fillHead(d) {
+    var s = d.stats || {};
+    $("in-name").textContent = d.name || "";
+    if (d.sector) { $("in-sector").textContent = d.sector; $("in-sector").hidden = false; }
+    ins.currency = d.currency;
+    if ($("in-px").textContent === "…") livePrice(s.last, s.change_1d_pct);
+    $("in-1y").textContent = pct(s.return_1y_pct) + " en 1 año"; $("in-1y").className = tone(s.return_1y_pct);
+  }
+  function livePrice(p, chgPct) {
+    $("in-px").textContent = price(p);
+    if (ins.currency && ins.currency !== "USD") $("in-px").appendChild(h("small", null, " " + ins.currency));
+    $("in-day").textContent = pct(chgPct) + " hoy"; $("in-day").className = tone(chgPct);
+  }
+
+  // -- the chart
+  Array.prototype.forEach.call(document.querySelectorAll("#in-toggles button"), function (b) {
+    var k = b.getAttribute("data-ind");
+    b.classList.toggle("on", !!ins.ind[k]);
+    b.setAttribute("aria-pressed", String(!!ins.ind[k]));
+    b.addEventListener("click", function () {
+      ins.ind[k] = !ins.ind[k];
+      b.classList.toggle("on", ins.ind[k]); b.setAttribute("aria-pressed", String(ins.ind[k]));
+      try { localStorage.setItem("fb.desk.ind", JSON.stringify(ins.ind)); } catch (e) { /* private mode */ }
+      if (ins.data) drawChart();
+    });
+  });
+  function disposeChart() {
+    if (ins.fit) { ins.fit.disconnect(); ins.fit = null; }
+    if (ins.chart) { try { ins.chart.remove(); } catch (e) { /* gone */ } ins.chart = null; }
+  }
+  function drawChart() {
+    var d = ins.data, box = $("in-chart"), legend = $("in-legend"), c = colors();
+    disposeChart(); box.textContent = ""; legend.textContent = "";
+    if (!LC) { box.appendChild(h("div", "empty", "No se cargó la librería de gráficas.")); return; }
+    function key(color, label, dashed) {
+      var i = h("i", dashed ? "dash" : ""); i.style.background = color; i.style.color = color;
+      var s = h("span"); s.appendChild(i); s.appendChild(document.createTextNode(label)); legend.appendChild(s);
+    }
+    var chart = LC.createChart(box, FB.baseOptions(c, d.intraday));
+    var per = d.intraday ? "barras" : "días";
+    ins.chart = chart;
+    var candles = chart.addSeries(LC.CandlestickSeries, { upColor: c.up, downColor: c.down, borderVisible: false,
+      wickUpColor: c.up, wickDownColor: c.down, priceLineColor: c.muted }, 0);
+    candles.setData(d.bars);
+    var quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+    if (ins.ind.bb) {
+      var bb = Object.assign({ color: alpha(c.bb, 0.95), lineWidth: 1, lineStyle: LC.LineStyle.Dashed }, quiet);
+      chart.addSeries(LC.LineSeries, bb, 0).setData(d.bb_upper);
+      chart.addSeries(LC.LineSeries, bb, 0).setData(d.bb_lower);
+      chart.addSeries(LC.LineSeries, Object.assign({}, bb, { color: alpha(c.bb, 0.55), lineStyle: LC.LineStyle.SparseDotted }), 0)
+        .setData(d.bb_mid);
+      key(c.bb, "Bollinger (20 " + per + " ± 2σ)", true);
+    }
+    if (ins.ind.sma) {
+      chart.addSeries(LC.LineSeries, Object.assign({ color: c.sma50, lineWidth: 2 }, quiet), 0).setData(d.sma50);
+      chart.addSeries(LC.LineSeries, Object.assign({ color: c.sma200, lineWidth: 2 }, quiet), 0).setData(d.sma200);
+      key(c.sma50, "Promedio 50 " + per); key(c.sma200, "Promedio 200 " + per);
+    }
+    if (ins.ind.vol) {
+      var vol = chart.addSeries(LC.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol",
+                                                      priceLineVisible: false, lastValueVisible: false }, 0);
+      vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      vol.setData(d.volume.map(function (v) { return { time: v.time, value: v.value, color: alpha(v.up ? c.up : c.down, 0.35) }; }));
+    }
+    candles.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: ins.ind.vol ? 0.2 : 0.06 } });
+    if (ins.ind.rsi) {
+      var rsi = chart.addSeries(LC.LineSeries, { color: c.rsi, lineWidth: 2, priceLineVisible: false, lastValueVisible: true,
+        autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 100 } }; } }, 1);
+      rsi.setData(d.rsi);
+      [[70, c.down], [30, c.up]].forEach(function (lv) {
+        rsi.createPriceLine({ price: lv[0], color: alpha(lv[1], 0.6), lineWidth: 1, lineStyle: LC.LineStyle.Dashed,
+                              axisLabelVisible: false, title: "" });
+      });
+      var panes = chart.panes();
+      if (panes.length > 1) { panes[0].setStretchFactor(2.6); panes[1].setStretchFactor(1); }
+      key(c.rsi, "RSI 14 (70 sobrecompra / 30 sobreventa)");
+    }
+    chart.timeScale().fitContent();
+    requestAnimationFrame(function () { try { chart.timeScale().fitContent(); } catch (e) { /* removed */ } });
+    ins.fit = FB.keepFit(chart, box);
+    var lastBar = d.bars[d.bars.length - 1];
+    function readout(bar, t) {
+      if (!bar) return;
+      $("in-ohlc").textContent = (t || FB.timeText(lastBar.time)) + "   Apertura " + num(bar.open, 2) + "   Máx " + num(bar.high, 2) +
+        "   Mín " + num(bar.low, 2) + "   Cierre " + num(bar.close, 2);
+    }
+    readout(lastBar);
+    chart.subscribeCrosshairMove(function (param) {
+      var bar = param && param.seriesData ? param.seriesData.get(candles) : null;
+      if (bar) readout(bar, FB.timeText(param.time)); else readout(lastBar);
+    });
+  }
+
+  // -- outlook, risk
+  function fillAnalysis(d) {
+    var box = $("in-explain"); box.textContent = "";
+    (d.explanation || []).forEach(function (t, i, all) { para(box, t, i === all.length - 1 ? "cc-name" : null); });
+    var o = d.outlook || {}, tb = $("in-horizons").tBodies[0];
+    tb.textContent = "";
+    var hz = o.horizons || {};
+    Object.keys(hz).sort(function (a, b) { return a - b; }).forEach(function (k) {
+      var x = hz[k], tr = h("tr");
+      var when = h("td"); when.appendChild(h("strong", null, HZ[x.days] || x.label)); when.appendChild(h("div", "cc-name", x.date));
+      tr.appendChild(when);
+      cell(tr, num(x.p_up * 100, 0) + "%", "num " + (x.p_up >= 0.55 ? "pos" : x.p_up <= 0.45 ? "neg" : ""));
+      cell(tr, price(x.median), "num");
+      var span = h("td", "num cc-name"); span.appendChild(document.createTextNode(price(x.min)));
+      span.appendChild(h("br")); span.appendChild(document.createTextNode(price(x.max))); tr.appendChild(span);
+      var ok = h("td"); ok.appendChild(h("span", "badge " + (x.validated ? "ok" : ""),
+        x.validated ? "sí · " + num(x.hit_rate * 100, 0) + "%" : x.testable ? "no pasó" : "sin datos"));
+      tr.appendChild(ok); tb.appendChild(tr);
+    });
+    $("in-horizons").hidden = !Object.keys(hz).length;
+    fillMetrics(d);
+  }
+  function metric(label, value, reading, cls, help, valueCls) {
+    var card = h("article", "metric");
+    card.appendChild(h("span", "label", label));
+    card.appendChild(h("span", "value " + (valueCls || ""), value));
+    if (reading) card.appendChild(h("span", "badge " + (cls || ""), reading));
+    card.appendChild(h("small", "help", help));
+    $("in-metrics").appendChild(card);
+  }
+  function fillMetrics(d) {
+    var r = d.risk || {}, s = d.stats || {}, rf = d.risk_free;
+    $("in-metrics").textContent = "";
+    if (r.status !== "ok") { $("in-metrics").appendChild(h("div", "empty", "No hay un año de precios para medir el riesgo.")); return; }
+    $("in-risk-sub").textContent = "(último año · " + r.days + " días de bolsa" +
+      (rf ? " · tasa libre de riesgo " + num(rf.pct, 2) + "%, " + rf.source : " · sin tasa libre de riesgo: Sharpe contra 0%") + ")";
+    var b = r.benchmark_return_1y_pct;
+    metric("Rendimiento 1 año", pct(r.return_1y_pct), b == null ? null : "S&P 500: " + pct(b),
+           b == null ? "" : r.return_1y_pct > b ? "ok" : "warn", "Cambio del precio en el último año.", tone(r.return_1y_pct));
+    var v = r.volatility_pct;
+    metric("Volatilidad", num(v, 0) + "% al año", v >= 45 ? "alta" : v >= 25 ? "media" : "baja", v >= 45 ? "bad" : v >= 25 ? "warn" : "ok",
+           "Cuánto se mueve en un año típico (desviación estándar). El S&P 500 suele andar en 15–20%.");
+    var sh = r.sharpe;
+    if (sh != null) metric("Ratio de Sharpe", num(sh, 2),
+      sh >= 2 ? "muy bueno" : sh >= 1 ? "bueno" : sh >= 0.5 ? "aceptable" : sh >= 0 ? "casi nulo" : "negativo",
+      sh >= 1 ? "ok" : sh >= 0.5 ? "gold" : sh >= 0 ? "warn" : "bad",
+      "Rendimiento por encima del bono del Tesoro por cada unidad de volatilidad. Arriba de 1 es bueno.");
+    if (r.sortino != null) metric("Ratio de Sortino", num(r.sortino, 2), null, null,
+      "Como Sharpe, pero solo cuenta la volatilidad de las caídas: no castiga las subidas fuertes.");
+    metric("Máxima caída", pct(r.max_drawdown_pct), null, null, "La peor baja de un máximo a un mínimo en el año.", "neg");
+    if (r.calmar != null) metric("Ratio de Calmar", num(r.calmar, 2), r.calmar >= 1 ? "ganó más de lo que cayó" : null, "ok",
+      "Rendimiento del año dividido entre su peor caída.");
+    metric("VaR 95% (1 día)", "−" + num(r.var95_1d_pct, 1) + "%", "≈ " + usd(r.var95_1d_pct * 10) + " por cada $1,000", "",
+           "Uno de cada 20 días pierde al menos esto (histórico del año).");
+    metric("Pérdida esperada (CVaR)", "−" + num(r.cvar95_1d_pct, 1) + "%", null, null,
+           "Lo que pierde en promedio en ese 5% de peores días.");
+    if (r.beta != null) metric("Beta vs S&P 500", num(r.beta, 2),
+      r.beta > 1.2 ? "más brusca que el mercado" : r.beta < 0.8 ? "más tranquila que el mercado" : "parecida al mercado",
+      r.beta > 1.2 ? "warn" : "", "Cuánto se mueve, en promedio, cuando el S&P 500 se mueve 1% (CAPM).");
+    if (r.correlation != null) metric("Correlación con S&P 500", num(r.correlation, 2),
+      Math.abs(r.correlation) < 0.4 ? "diversifica" : r.correlation > 0.7 ? "va con el mercado" : null, "",
+      "1 = se mueve igual que el mercado, 0 = sin relación.");
+    if (r.alpha_pct != null) metric("Alfa de Jensen", pct(r.alpha_pct) + " al año", null, null,
+      "Lo que ganó por encima (o por debajo) de lo que CAPM esperaba para su beta.", tone(r.alpha_pct));
+    if (r.bb_pct_b != null) {
+      var pb = r.bb_pct_b;
+      metric("Posición en Bollinger (%B)", num(pb, 2),
+        pb > 1 ? "arriba de la banda" : pb >= 0.8 ? "cerca de la banda superior" : pb < 0 ? "debajo de la banda" :
+        pb <= 0.2 ? "cerca de la banda inferior" : "a media banda", pb > 1 || pb < 0 ? "warn" : "",
+        "0 = banda inferior, 1 = banda superior (promedio de 20 días ± 2 desviaciones).");
+      var wr = r.bb_width_rank;
+      metric("Ancho de las bandas", num(r.bb_width_pct, 1) + "% del precio",
+        wr <= 0.15 ? "angostas: posible movimiento fuerte" : wr >= 0.85 ? "muy anchas: mucha volatilidad" : "normales",
+        wr <= 0.15 ? "gold" : wr >= 0.85 ? "warn" : "", "Bandas angostas = calma que suele anteceder un movimiento fuerte, sin decir hacia dónde.");
+    }
+    if (s.rsi14 != null) metric("RSI 14", num(s.rsi14, 0),
+      s.rsi14 >= 70 ? "sobrecomprada" : s.rsi14 <= 30 ? "sobrevendida" : "neutral", s.rsi14 >= 70 || s.rsi14 <= 30 ? "warn" : "",
+      "Momento de 0 a 100: arriba de 70 subió muy rápido, debajo de 30 bajó muy rápido.");
+    if (s.trend) metric("Tendencia (50 vs 200 días)", { up: "alcista", down: "bajista", mixed: "mixta" }[s.trend],
+      s.vs_sma200_pct == null ? null : pct(s.vs_sma200_pct) + " vs promedio de 200 días",
+      s.trend === "up" ? "ok" : s.trend === "down" ? "bad" : "", "Precio y promedio de 50 días contra el promedio de 200 días.");
+  }
+
+  // -- news
+  var TONE = { positive: ["pos", "positiva"], negative: ["neg", "negativa"], neutral: ["", "neutral"] };
+  function fillNews(d) {
+    var sum = $("in-news-sum"), ul = $("in-news");
+    sum.textContent = ""; ul.textContent = "";
+    $("in-news-src").textContent = "(" + (d.source || "Yahoo Finance") + (d.stale ? " · última lista guardada, Yahoo no respondió" : "") + ")";
+    if (!d.count) { sum.appendChild(h("span", "cc-name", "Sin noticias en los últimos " + d.days + " días.")); return; }
+    var t = d.tones;
+    sum.appendChild(h("strong", null, d.count + (d.count === 1 ? " artículo" : " artículos") + " en " + d.days + " días"));
+    if (t) {
+      sum.appendChild(document.createTextNode(" · " + t.positive + " positivos, " + t.negative + " negativos, " + t.neutral +
+        " neutrales · tono promedio "));
+      sum.appendChild(h("span", "badge " + ({ positive: "ok", negative: "bad" }[d.average_tone] || ""), TONE[d.average_tone][1]));
+      var bar = h("div", "tone-bar");
+      [["positive", "pos"], ["neutral", "neu"], ["negative", "neg"]].forEach(function (p) {
+        if (!t[p[0]]) return;
+        var seg = h("i", p[1]); seg.style.flex = String(t[p[0]]); seg.title = t[p[0]] + " " + TONE[p[0]][1] + "s"; bar.appendChild(seg);
+      });
+      sum.appendChild(bar);
+    }
+    d.items.slice(0, 15).forEach(function (x) {
+      var li = h("li");
+      if (x.tone) { var dot = h("i", "tone " + (x.tone === "neutral" ? "neu" : TONE[x.tone][0])); dot.title = "tono " + TONE[x.tone][1]; li.appendChild(dot); }
+      var body = h("div");
+      var title = x.url ? h("a", null, x.title) : h("strong", null, x.title);
+      if (x.url) { title.href = x.url; title.target = "_blank"; title.rel = "noopener noreferrer"; }
+      body.appendChild(title);
+      body.appendChild(h("div", "cc-name", (x.publisher || "") + " · " + ago(x.published)));
+      if (x.summary) body.appendChild(h("p", "news-text", x.summary));
+      li.appendChild(body); ul.appendChild(li);
+    });
+  }
+
+  // Rows open the panel; buttons inside a row keep their own action.
+  $("mk").tBodies[0].addEventListener("click", function (ev) {
+    if (ev.target.closest("button")) return;
+    var tr = ev.target.closest("tr[data-symbol]");
+    if (tr) openInsight(tr.getAttribute("data-symbol"));
+  });
+  $("pf").tBodies[0].addEventListener("click", function (ev) {
+    var tr = ev.target.closest("tr[data-symbol]");
+    if (tr) { show("bolsa"); openInsight(tr.getAttribute("data-symbol")); }
+  });
+  function lookAt(symbol) { show("bolsa"); openInsight(symbol); }
+
   // -------------------------------------------------------------- refresh
   function setStatus(ok, text) {
     var s = $("live-status");
@@ -288,4 +613,7 @@
   var saved = null;
   try { saved = localStorage.getItem("fb.desk.tab"); } catch (e) { /* private mode */ }
   show(saved && document.querySelector('[data-panel="' + saved + '"]') ? saved : "portafolio");
+  var savedSymbol = null;
+  try { savedSymbol = localStorage.getItem("fb.desk.symbol"); } catch (e) { /* private mode */ }
+  if (savedSymbol && tab === "bolsa") openInsight(savedSymbol);
 })();

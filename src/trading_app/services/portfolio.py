@@ -43,6 +43,8 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_FILES = 500
 
 
+TOP_CHARTS = 5                  # the portfolio page charts your five largest holdings; search shows any other
+
 class PortfolioError(ValueError):
     """An upload batch that cannot be processed at all."""
 
@@ -235,29 +237,31 @@ class Portfolio:
     def outlooks(self, view: Optional[LedgerView] = None) -> Dict[str, Dict[str, Any]]:
         """1/3/6/12-month outlook per open position (ledger symbol), computed once per trading day."""
         view = view or self.view()
+        rate = self.commission_rate(view)
         out: Dict[str, Dict[str, Any]] = {}
         for symbol in view.open_symbols:
-            y = normalize_symbol(symbol)
             try:
-                bars = self._long_bars(symbol)
+                out[symbol] = self.outlook_for(symbol, rate)
             except MarketDataError as exc:
                 out[symbol] = {"status": "error", "error": str(exc)}
-                continue
-            as_of = bars.index[-1].strftime("%Y-%m-%d")
-            path = self.market.cache_dir / "outlook" / f"{y}.json"
-            try:
-                cached = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                cached = None
-            if cached and cached.get("as_of") == as_of and cached.get("version") == self.OUTLOOK_VERSION:
-                out[symbol] = cached
-                continue
-            result = {**stock_outlook(bars, key=y, commission_rate=self.commission_rate(view)),
-                      "version": self.OUTLOOK_VERSION}
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(result), encoding="utf-8")
-            out[symbol] = result
         return out
+
+    def outlook_for(self, symbol: str, commission_rate: float) -> Dict[str, Any]:
+        """The outlook of any symbol (held or not), cached until its next daily bar."""
+        y = normalize_symbol(symbol)
+        bars = self._long_bars(symbol)
+        as_of = bars.index[-1].strftime("%Y-%m-%d")
+        path = self.market.cache_dir / "outlook" / f"{y}.json"
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cached = None
+        if cached and cached.get("as_of") == as_of and cached.get("version") == self.OUTLOOK_VERSION:
+            return cached
+        result = {**stock_outlook(bars, key=y, commission_rate=commission_rate), "version": self.OUTLOOK_VERSION}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result), encoding="utf-8")
+        return result
 
     def commission_rate(self, view: LedgerView) -> float:
         """What you have actually paid in commission and fees, as a share of the amount traded."""
@@ -396,8 +400,16 @@ class Portfolio:
             shares = sum(op.shares for op in lots)
             if shares:
                 avg[y] = sum(op.cost or 0 for op in lots) / shares
+        # Largest open positions first, valued at the last cached close (no network), else at cost.
+        value = {}
+        for op in view.open_operations:
+            y = normalize_symbol(op.symbol)
+            bars = self.market.cached_bars(y)
+            px = float(bars["close"].iloc[-1]) if bars is not None and len(bars) else None
+            value[y] = value.get(y, 0.0) + (op.shares * px if px is not None else (op.cost or 0.0))
+        top = sorted(value, key=lambda y: -value[y])[:TOP_CHARTS]
         return {"symbols": symbols, "since": since, "markers": markers, "avg_cost": avg,
-                "open": [normalize_symbol(s) for s in view.open_symbols]}
+                "open": [normalize_symbol(s) for s in view.open_symbols], "top": top}
 
     # ------------------------------------------------------------------- CSV
     def operations_csv(self, rows: List[Dict[str, Any]]) -> str:

@@ -2,8 +2,11 @@
  *
  * Two modes, set by data-mode on #markets:
  *   watchlist  (dashboard) -- the symbols you follow, add/remove on the page;
- *   portfolio  (portfolio page) -- the stocks in your trade history, since your
- *              first purchase, with buy/sell markers and your average cost.
+ *   portfolio  (portfolio page) -- your five largest holdings (search shows any
+ *              other stock), since your first purchase or over a chosen period,
+ *              with buy/sell markers and your average cost.
+ * Periods (1D ... 5Y) come from fbchart.js; Fibonacci and average-cost labels are
+ * drawn at the left edge so they never cover the price axis.
  * The server does the maths (trading_app/services/market.py); this file only
  * draws what /api/market/* returns. Charts load one at a time so a cold cache
  * never sends a burst of requests to Yahoo.
@@ -21,8 +24,11 @@
     set: function (k, v) { try { localStorage.setItem("fb." + k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
   };
   var IND_DEFAULT = { sma: true, bb: true, fib: true, vol: true, rsi: true };
+  var FB = window.FBChart;
   var state = {
     symbols: [],
+    range: store.get("range." + mode, mode === "portfolio" ? "since" : "1y"),
+    search: null,        // portfolio mode: a stock looked up in the search bar
     view: store.get("view", "stock") === "sector" ? "sector" : "stock",
     ind: Object.assign({}, IND_DEFAULT, store.get("ind", {})),
     data: {},            // symbol -> chart payload (or {error})
@@ -58,12 +64,6 @@
     })(Array.prototype.slice.call(arguments, 2));
     return el;
   }
-  function day(t) {          // a chart time (string, business day or timestamp) as YYYY-MM-DD
-    if (typeof t === "string") return t;
-    if (t && typeof t === "object") return t.year + "-" + String(t.month).padStart(2, "0") + "-" + String(t.day).padStart(2, "0");
-    if (typeof t === "number") return new Date(t * 1000).toISOString().slice(0, 10);
-    return "";
-  }
   function num(v, nd) {
     if (v == null || isNaN(v)) return "—";
     return Number(v).toLocaleString("en-US", { minimumFractionDigits: nd == null ? 2 : nd, maximumFractionDigits: nd == null ? 2 : nd });
@@ -85,13 +85,7 @@
         });
       });
   }
-  function colors() {
-    return {
-      panel: css("--panel"), ink: css("--ink"), muted: css("--muted"), line: css("--line"), grid: css("--grid"),
-      up: css("--up"), down: css("--down"), sma50: css("--c-sma50"), sma200: css("--c-sma200"),
-      bb: css("--c-bb"), fib: css("--c-fib"), rsi: css("--c-rsi"), gold: css("--gold")
-    };
-  }
+  function colors() { return FB.colors(); }
   function alpha(hex, a) {
     var m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
     if (!m) return hex;
@@ -99,23 +93,7 @@
     return "rgba(" + (n >> 16 & 255) + "," + (n >> 8 & 255) + "," + (n & 255) + "," + a + ")";
   }
 
-  function baseOptions(c) {
-    return {
-      autoSize: true,
-      layout: {
-        background: { type: LC.ColorType.Solid, color: c.panel }, textColor: c.muted, fontSize: 11,
-        fontFamily: getComputedStyle(document.body).fontFamily, attributionLogo: true,
-        panes: { separatorColor: c.line, separatorHoverColor: c.line, enableResize: false }
-      },
-      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
-      rightPriceScale: { borderColor: c.line },
-      timeScale: { borderColor: c.line, rightOffset: 3, fixLeftEdge: true, fixRightEdge: true },
-      crosshair: { mode: LC.CrosshairMode.Normal },
-      // Leave the mouse wheel to the page; drag and pinch still pan and zoom.
-      handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true, axisDoubleClickReset: true }
-    };
-  }
+  function baseOptions(c, intraday) { return FB.baseOptions(c, intraday); }
   function fit(chart) {
     chart.timeScale().fitContent();
     // Again once layout has settled: autoSize may resize the chart right after creation.
@@ -166,8 +144,49 @@
   var reset = document.getElementById("wl-reset");
   if (reset) reset.addEventListener("click", function () { change({ reset: true }); });
 
+  // ------------------------------------------------- period and search
+  var rangeSeg = document.getElementById("range-seg");
+  if (rangeSeg) {
+    var opts = (mode === "portfolio" ? [{ key: "since", en: "Since 1st buy", title: "From before your first purchase" }] : [])
+      .concat(FB.RANGES);
+    if (!opts.some(function (o) { return o.key === state.range; })) state.range = opts[0].key;
+    opts.forEach(function (o) {
+      var b = h("button", { type: "button", "data-range": o.key, title: o.title, text: o.en });
+      b.addEventListener("click", function () {
+        state.range = o.key; store.set("range." + mode, o.key);
+        markRange(); render();
+      });
+      rangeSeg.appendChild(b);
+    });
+    markRange();
+  }
+  function markRange() {
+    if (!rangeSeg) return;
+    Array.prototype.forEach.call(rangeSeg.querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-range") === state.range);
+    });
+  }
+  var search = document.getElementById("chart-search");
+  if (search) search.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var v = document.getElementById("chart-search-input").value.trim().toUpperCase();
+    if (!v) return;
+    state.search = v; state.view = "stock"; store.set("view", "stock");
+    render();
+  });
+  function shown() {
+    if (mode !== "portfolio") return state.symbols;
+    var top = (state.mine && state.mine.top && state.mine.top.length ? state.mine.top : state.symbols).slice(0, 5);
+    return (state.search ? [state.search] : []).concat(top.filter(function (s) { return s !== state.search; }));
+  }
+  function chartUrl(sym) {
+    var since = state.mine && state.mine.since[sym];
+    if (state.range === "since") return "/api/market/chart/" + encodeURIComponent(sym) + (since ? "?since=" + since : "");
+    return "/api/market/chart/" + encodeURIComponent(sym) + "?range=" + state.range;
+  }
+
   // --------------------------------------------------------- view switches
-  Array.prototype.forEach.call(root.querySelectorAll(".seg button"), function (b) {
+  Array.prototype.forEach.call(root.querySelectorAll(".seg.view button"), function (b) {
     b.addEventListener("click", function () {
       state.view = b.getAttribute("data-view");
       store.set("view", state.view);
@@ -191,10 +210,12 @@
 
   // ---------------------------------------------------------------- render
   function render() {
-    Array.prototype.forEach.call(root.querySelectorAll(".seg button"), function (b) {
+    Array.prototype.forEach.call(root.querySelectorAll(".seg.view button"), function (b) {
       b.classList.toggle("on", b.getAttribute("data-view") === state.view);
     });
     document.getElementById("ind-toggles").style.display = state.view === "stock" ? "" : "none";
+    var tools = document.getElementById("chart-tools");
+    if (tools) tools.style.display = state.view === "stock" ? "" : "none";
     disposeCharts();
     grid.textContent = "";
     if (!state.symbols.length) {
@@ -205,7 +226,8 @@
     }
     if (state.view === "sector") return renderSectors();
     var token = state.loading = {};
-    var cards = state.symbols.map(function (sym) {
+    var list = shown();
+    var cards = list.map(function (sym) {
       var card = h("article", { cls: "cc", "data-symbol": sym },
         h("div", { cls: "cc-head" }, h("div", null, h("div", { cls: "cc-sym", text: sym }), h("div", { cls: "cc-name", text: "Loading…" }))),
         h("div", { cls: "cc-loading" }));
@@ -216,15 +238,15 @@
     var i = 0;
     (function next() {
       if (token !== state.loading || i >= cards.length) return;
-      var sym = state.symbols[i], card = cards[i];
+      var sym = list[i], card = cards[i];
       i++;
-      var cached = state.data[sym];
-      var since = state.mine && state.mine.since[sym];
-      var url = "/api/market/chart/" + encodeURIComponent(sym) + (since ? "?since=" + since : "");
+      var cacheKey = sym + "|" + state.range;
+      var cached = state.data[cacheKey];
+      var url = chartUrl(sym);
       var p = cached ? Promise.resolve(cached) : api(url)
         .catch(function (e) { return { symbol: sym, error: e.message }; });
       p.then(function (d) {
-        if (!d.error) state.data[sym] = d;
+        if (!d.error) state.data[cacheKey] = d;
         if (token === state.loading) fillStockCard(card, d);
         next();
       });
@@ -247,7 +269,8 @@
     var s = d.stats, c = colors();
     var head = h("div", { cls: "cc-head" },
       h("div", null,
-        h("div", { cls: "cc-sym" }, d.symbol, d.sector ? h("span", { cls: "badge gold", text: d.sector }) : null),
+        h("div", { cls: "cc-sym" }, d.symbol, d.sector ? h("span", { cls: "badge gold", text: d.sector }) : null,
+          d.symbol === state.search ? searchTag() : null),
         h("div", { cls: "cc-name", text: d.name || "" })),
       h("div", { cls: "cc-px" },
         h("div", { cls: "px" }, num(s.last), d.currency ? h("small", { text: d.currency }) : null),
@@ -264,14 +287,15 @@
     function key(color, label, dashed) {
       legend.appendChild(h("span", null, h("i", { cls: dashed ? "dash" : "", style: "background:" + color + ";color:" + color }), label));
     }
-    var chart = LC.createChart(box, baseOptions(c));
+    var chart = LC.createChart(box, baseOptions(c, d.intraday));
+    var levels = [];                       // price-level labels, drawn at the left edge
     state.charts.push(chart);
     var candles = chart.addSeries(LC.CandlestickSeries, {
       upColor: c.up, downColor: c.down, borderVisible: false, wickUpColor: c.up, wickDownColor: c.down,
       priceLineColor: c.muted
     }, 0);
     candles.setData(d.bars);
-    if (state.mine) mineOnChart(candles, d, c, key);
+    if (state.mine) mineOnChart(candles, d, c, key, levels);
 
     if (state.ind.bb) {
       var bbOpts = { color: alpha(c.bb, 0.9), lineWidth: 1, lineStyle: LC.LineStyle.Dotted, priceLineVisible: false,
@@ -289,14 +313,13 @@
       key(c.sma50, "SMA 50"); key(c.sma200, "SMA 200");
     }
     if (state.ind.fib && d.fibonacci) {
-      var narrow = box.clientWidth < 480;      // on a phone the price labels alone say enough
       d.fibonacci.levels.forEach(function (lv) {
         var edge = lv.ratio === 0 || lv.ratio === 1, golden = Math.abs(lv.ratio - 0.618) < 1e-6;
         candles.createPriceLine({
-          price: lv.price, color: alpha(c.fib, edge ? 0.55 : 0.9), lineWidth: golden ? 2 : 1,
-          lineStyle: edge ? LC.LineStyle.Solid : LC.LineStyle.Dashed, axisLabelVisible: true,
-          title: narrow ? "" : (lv.ratio * 100).toFixed(1) + "%"
+          price: lv.price, color: alpha(c.fib, edge ? 0.45 : 0.75), lineWidth: golden ? 2 : 1,
+          lineStyle: edge ? LC.LineStyle.Solid : LC.LineStyle.Dashed, axisLabelVisible: false, title: ""
         });
+        levels.push({ price: lv.price, text: (lv.ratio * 100).toFixed(1) + "%  " + num(lv.price), strong: golden });
       });
       key(c.fib, "Fibonacci " + (d.fibonacci.direction === "up" ? "(advance, from the high)" : "(decline, from the low)"), true);
     }
@@ -316,24 +339,26 @@
       rsi.setData(d.rsi);
       [[70, c.down], [50, c.muted], [30, c.up]].forEach(function (lv) {
         rsi.createPriceLine({ price: lv[0], color: alpha(lv[1], 0.6), lineWidth: 1, lineStyle: LC.LineStyle.Dashed,
-                              axisLabelVisible: false, title: lv[0] === 50 ? "" : String(lv[0]) });
+                              axisLabelVisible: false, title: "" });
       });
       var panes = chart.panes();
       if (panes.length > 1) { panes[0].setStretchFactor(2.5); panes[1].setStretchFactor(1); }
       key(c.rsi, "RSI 14 (70 / 30)");
     }
     fit(chart);
+    FB.keepFit(chart, box);
 
     // OHLC readout that follows the crosshair, defaulting to the last bar.
     var last = d.bars[d.bars.length - 1];
     function readout(bar, t) {
       if (!bar) return;
-      ohlc.textContent = (t || last.time) + "  O " + num(bar.open) + "  H " + num(bar.high) + "  L " + num(bar.low) + "  C " + num(bar.close);
+      ohlc.textContent = (t || FB.timeText(last.time)) + "  O " + num(bar.open) + "  H " + num(bar.high) + "  L " + num(bar.low) + "  C " + num(bar.close);
     }
     readout(last);
+    if (levels.length) FB.leftLabels(chart, candles, box).set(levels);
     chart.subscribeCrosshairMove(function (param) {
       var bar = param && param.seriesData ? param.seriesData.get(candles) : null;
-      if (bar && param.time) readout(bar, day(param.time));
+      if (bar && param.time) readout(bar, FB.timeText(param.time));
       else readout(last);
     });
 
@@ -463,8 +488,8 @@
   }
 
   // ------------------------------------------------------- your own trades
-  function mineOnChart(candles, d, c, key) {
-    var times = d.bars.map(function (b) { return b.time; });
+  function mineOnChart(candles, d, c, key, levels) {
+    var times = d.intraday ? [] : d.bars.map(function (b) { return b.time; });   // trades are dated by day
     var list = (state.mine.markers[d.symbol] || []).map(function (m) {
       var t = times.find(function (x) { return x >= m.time; });     // a trade day without a bar snaps forward
       if (!t) return null;
@@ -479,9 +504,15 @@
     var avg = state.mine.avg_cost[d.symbol];
     if (avg) {
       candles.createPriceLine({ price: avg, color: c.gold, lineWidth: 2, lineStyle: LC.LineStyle.LargeDashed,
-                                axisLabelVisible: true, title: "My avg cost" });
+                                axisLabelVisible: false, title: "" });
+      levels.push({ price: avg, text: "My avg cost  " + num(avg), strong: true });
       key(c.gold, "My average cost " + num(avg), true);
     }
+  }
+  function searchTag() {
+    var x = h("button", { cls: "chip-x", type: "button", title: "Close this search", "aria-label": "Close this search", text: "×" });
+    x.addEventListener("click", function () { state.search = null; render(); });
+    return h("span", { cls: "badge" }, "search ", x);
   }
   function qty(v) { return Number(v) % 1 ? Number(v).toFixed(4).replace(/0+$/, "") : String(v); }
 
@@ -490,6 +521,8 @@
     api("/api/portfolio/chart-data").then(function (res) {
       state.mine = res;
       state.symbols = res.symbols;
+      var dl = document.getElementById("chart-symbols");
+      if (dl) res.symbols.forEach(function (sym) { dl.appendChild(h("option", { value: sym })); });
       render();
     }).catch(function (e) { show(e.message); });
   } else {

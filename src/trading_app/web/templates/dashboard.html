@@ -71,9 +71,10 @@
   <div class="section-head">
     <div>
       <h2>Markets</h2>
-      <p class="sub">Daily prices for the last 12 months, adjusted for splits and dividends.</p>
+      <p class="sub">Prices adjusted for splits and dividends: pick a period from one day (5-minute bars) to five
+        years (weekly bars).</p>
     </div>
-    <div class="seg" role="group" aria-label="Chart view">
+    <div class="seg view" role="group" aria-label="Chart view">
       <button type="button" data-view="stock" class="on">By stock</button>
       <button type="button" data-view="sector">By sector</button>
     </div>
@@ -88,6 +89,9 @@
     <button class="btn ghost small" type="button" id="wl-reset" title="Back to your own stocks plus the top of the ranking">Reset</button>
   </div>
 
+  <div class="chart-tools" id="chart-tools">
+    <div class="seg periods" id="range-seg" role="group" aria-label="Period"></div>
+  </div>
   <div class="toggles" id="ind-toggles">
     <label class="tog"><input type="checkbox" data-ind="sma" checked><span class="sw sma50"></span>SMA 50 / 200</label>
     <label class="tog"><input type="checkbox" data-ind="bb" checked><span class="sw bb"></span>Bollinger bands (20, 2σ)</label>
@@ -124,5 +128,6 @@
 {% endblock %}
 {% block scripts %}
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/static/fbchart.js"></script>
 <script src="/static/app.js"></script>
 {% endblock %}

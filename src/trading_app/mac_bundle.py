@@ -10,6 +10,7 @@ Nothing is installed outside the app bundle itself.
 from __future__ import annotations
 
 import argparse
+import math
 import plistlib
 import shutil
 import subprocess
@@ -21,22 +22,93 @@ BRAND = PROJECT / "src/trading_app/web/static/brand"
 NAME = "Finance Bull"
 
 
+def _bezier(p0, p1, p2, n=60):
+    return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0],
+             (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1]) for t in (i / n for i in range(n + 1))]
+
+
 def app_icon(dest_png: Path) -> Path:
-    """A square 1024 px icon: the Finance Bull badge centred on the logo's ivory."""
-    from PIL import Image
+    """A 1024 px grayscale icon: a simple bull's head with a dollar sign, on the macOS icon grid.
 
-    logo = Image.open(BRAND / "logo-full.webp").convert("RGBA")
-    canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-    plate = Image.new("RGBA", (904, 904), (239, 233, 223, 255))
-    mask = Image.new("L", (904, 904), 0)
-    from PIL import ImageDraw
+    Drawn at 4x and scaled down for smooth edges. Charcoal plate (824 px,
+    185 px corners), light-gray head, mid-gray horns and muzzle.
+    """
+    from PIL import Image, ImageDraw, ImageFont
 
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, 903, 903), radius=200, fill=255)
-    canvas.paste(plate, (60, 60), mask)
-    scale = 840 / logo.width
-    logo = logo.resize((840, int(logo.height * scale)), Image.LANCZOS)
-    canvas.alpha_composite(logo, ((1024 - logo.width) // 2, (1024 - logo.height) // 2))
-    canvas.save(dest_png)
+    k = 4
+    size = 1024 * k
+
+    def pt(x, y):
+        return (x * k, y * k)
+
+    def mirror(points):
+        return [(size - x, y) for x, y in points]
+
+    def horn(base, ctrl, tip, width):
+        pts = _bezier(base, ctrl, tip)
+        left, right = [], []
+        for i, (x, y) in enumerate(pts):
+            a, b = pts[min(i + 1, len(pts) - 1)], pts[max(i - 1, 0)]
+            dx, dy = a[0] - b[0], a[1] - b[1]
+            length = math.hypot(dx, dy) or 1.0
+            nx, ny = -dy / length, dx / length
+            w = width * (1 - i / (len(pts) - 1)) ** 0.8 / 2
+            left.append(pt(x + nx * w, y + ny * w))
+            right.append(pt(x - nx * w, y - ny * w))
+        return left + right[::-1]
+
+    def oval(cx, cy, rx, ry, rot):
+        r = math.radians(rot)
+        return [pt(cx + rx * math.cos(t) * math.cos(r) - ry * math.sin(t) * math.sin(r),
+                   cy + rx * math.cos(t) * math.sin(r) + ry * math.sin(t) * math.cos(r))
+                for t in (2 * math.pi * i / 90 for i in range(90))]
+
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    plate = Image.new("RGBA", (size, size))
+    shade = ImageDraw.Draw(plate)
+    for y in range(size):                                  # charcoal, lighter at the top
+        v = int(78 - 46 * y / size)
+        shade.line([(0, y), (size, y)], fill=(v, v, v, 255))
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([pt(100, 100), pt(924, 924)], radius=185 * k, fill=255)
+    img.paste(plate, (0, 0), mask)
+    rim = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(rim).rounded_rectangle([pt(100, 100), pt(924, 924)], radius=185 * k, outline=70, width=3 * k)
+    img.paste((255, 255, 255, 255), (0, 0), rim)
+
+    d = ImageDraw.Draw(img)
+    light, mid, dark, ink = (236, 236, 236, 255), (196, 196, 196, 255), (150, 150, 150, 255), (44, 44, 44, 255)
+    h = horn((420, 400), (236, 408), (244, 226), 96)        # out, then up
+    d.polygon(h, fill=mid)
+    d.polygon(mirror(h), fill=mid)
+    ear = oval(318, 470, 72, 27, 24)
+    d.polygon(ear, fill=dark)
+    d.polygon(mirror(ear), fill=dark)
+    head = [pt(*q) for q in _bezier((366, 388), (420, 352), (478, 352))] + [pt(512, 384)]   # brow with a tuft
+    head += [pt(*q) for q in _bezier((546, 352), (604, 352), (658, 388))]
+    head += [pt(*q) for q in _bezier((658, 388), (690, 540), (606, 676))]
+    head += [pt(*q) for q in _bezier((606, 676), (512, 712), (418, 676))]
+    head += [pt(*q) for q in _bezier((418, 676), (334, 540), (366, 388))]
+    d.polygon(head, fill=light)
+    d.ellipse([pt(404, 630), pt(620, 752)], fill=mid)       # muzzle, slanted nostrils
+    nostril = oval(468, 694, 20, 11, 38)
+    d.polygon(nostril, fill=ink)
+    d.polygon(mirror(nostril), fill=ink)
+    font = None
+    for path in ("/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                 "/Library/Fonts/Arial Bold.ttf", "DejaVuSans-Bold.ttf"):
+        try:
+            font = ImageFont.truetype(path, 214 * k)
+            break
+        except OSError:
+            continue
+    if font is not None:
+        try:
+            font.set_variation_by_name("Bold")
+        except Exception:  # noqa: BLE001 - not a variable font: its own weight
+            pass
+        d.text(pt(512, 516), "$", font=font, fill=ink, anchor="mm")
+    img.resize((1024, 1024), Image.LANCZOS).save(dest_png)
     return dest_png
 
 

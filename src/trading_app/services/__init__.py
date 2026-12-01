@@ -18,10 +18,11 @@ from . import commands, status
 from .commands import InvalidRequest
 from .jobs import Job, JobConflict, JobManager
 from .market import (
-    BENCHMARK, DISPLAY_DAYS, MarketData, MarketDataError, chart_payload, clean, generated_at, normalize_symbol,
-    sector_payload,
+    BENCHMARK, DISPLAY_DAYS, RANGES, MarketData, MarketDataError, chart_payload, clean, generated_at,
+    intraday_payload, normalize_symbol, sector_payload,
 )
 from .paths import STRATEGIES, Paths, default_paths
+from .insight import Insight
 from .live import INDICES, LiveFeed
 from .portfolio import Portfolio, PortfolioError
 from .recommendations import DailyScheduler, Recommender
@@ -47,6 +48,7 @@ class Workflow:
         self.portfolio = Portfolio(self.paths, self.market)
         self.live = live or LiveFeed(self.market)
         self.recommender = Recommender(self)
+        self.insight = Insight(self)
 
     # -- settings -------------------------------------------------------
     @property
@@ -208,9 +210,26 @@ class Workflow:
         save_settings(self.paths, s)
         return list(s.watchlist)
 
-    def market_chart(self, raw: str, since: Optional[date] = None) -> Dict[str, Any]:
-        """One stock: a year of candles (or back to ``since``), indicators, Fibonacci levels, statistics."""
+    def market_chart(self, raw: str, since: Optional[date] = None, period: Optional[str] = None) -> Dict[str, Any]:
+        """One stock: candles for ``period`` (a key of RANGES; default a year, or back to ``since``),
+        indicators, Fibonacci levels, statistics."""
         symbol = _symbol(raw)
+        if period is not None:
+            spec = RANGES.get(period)
+            if spec is None:
+                raise InvalidRequest(f"period must be one of: {', '.join(RANGES)}")
+            if spec["kind"] == "intraday":
+                payload = intraday_payload(symbol, self.market.intraday(symbol, spec["interval"], spec["period"]),
+                                           self.market.bars(symbol), sessions=spec["sessions"],
+                                           interval=spec["interval"])
+            else:
+                start = date.today() - timedelta(days=spec["days"] + 330)   # + the SMA200's warm-up
+                payload = chart_payload(symbol, self.market.bars(symbol, start), days=spec["days"],
+                                        weekly=spec["kind"] == "weekly", min_bars=5)
+            payload["period"] = period
+            meta = self.market.meta(symbol, status.ranking_meta(self.paths))
+            payload.update(sector=meta.get("sector"), name=status.short_name(meta.get("name")))
+            return clean(payload)
         days = DISPLAY_DAYS
         start = None
         if since is not None:

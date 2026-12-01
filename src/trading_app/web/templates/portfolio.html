@@ -73,13 +73,22 @@
   <div class="section-head">
     <div>
       <h2>My stocks</h2>
-      <p class="sub">Daily prices since before your first purchase; ▲ marks a buy and ▼ a sale, and the dashed line is
-        your average cost in a position you still hold.</p>
+      <p class="sub">Your five largest holdings; search for any other stock. ▲ marks a buy and ▼ a sale, and the
+        dashed line is your average cost in a position you still hold.</p>
     </div>
-    <div class="seg" role="group" aria-label="Chart view">
+    <div class="seg view" role="group" aria-label="Chart view">
       <button type="button" data-view="stock" class="on">By stock</button>
       <button type="button" data-view="sector">By sector</button>
     </div>
+  </div>
+  <div class="chart-tools" id="chart-tools">
+    <form class="add" id="chart-search" autocomplete="off" role="search">
+      <input id="chart-search-input" list="chart-symbols" maxlength="16" placeholder="Search a stock: NVDA, TTWO, WALMEX.MX"
+             aria-label="Stock to chart">
+      <button class="btn" type="submit">Show</button>
+    </form>
+    <datalist id="chart-symbols"></datalist>
+    <div class="seg periods" id="range-seg" role="group" aria-label="Period"></div>
   </div>
   <div class="toggles" id="ind-toggles">
     <label class="tog"><input type="checkbox" data-ind="sma" checked><span class="sw sma50"></span>SMA 50 / 200</label>
@@ -320,6 +329,7 @@
 </script>
 {% if rows %}
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/static/fbchart.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/portfolio.js"></script>
 {% endif %}

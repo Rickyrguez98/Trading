@@ -1,9 +1,12 @@
 """Price history and technical indicators for the dashboard charts.
 
-Charts show the last year of daily bars. Twenty-one months are fetched so the
-200-day average is defined across the whole displayed year rather than only
-its last half. Prices are split- and dividend-adjusted, so a dividend is not
-drawn as a drop.
+Charts show the last year of daily bars by default, or another period
+(``RANGES``): one day and one week of intraday bars (5 and 30 minutes),
+one to twelve months of daily bars, three and five years of weekly bars --
+whose moving averages, bands and RSI are still the daily ones, read at each
+week's last session. Enough history is fetched that the 200-day average is
+defined across the whole displayed window. Prices are split- and
+dividend-adjusted, so a dividend is not drawn as a drop.
 
 Yahoo calls are spaced like the pipelines' (0.4 s) and cached on disk for six
 hours, so opening the dashboard costs one request per stock at most a few
@@ -53,6 +56,19 @@ EMPTY_RUN = 3                          # this many empty answers in a row = Yaho
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 THROTTLE = "yahoo_charts"
 QUOTE_TTL = 300                         # live prices refresh at most every 5 minutes
+INTRADAY_TTL = 60                       # intraday bars (1-day / 1-week charts) refresh at most every minute
+# Chart periods. Intraday times are the exchange's wall-clock time, sent as if
+# UTC so the chart prints them as they read on the exchange.
+RANGES: Dict[str, Dict[str, Any]] = {
+    "1d": {"kind": "intraday", "interval": "5m", "period": "5d", "sessions": 1},
+    "1w": {"kind": "intraday", "interval": "30m", "period": "1mo", "sessions": 5},
+    "1m": {"kind": "daily", "days": 31},
+    "3m": {"kind": "daily", "days": 92},
+    "6m": {"kind": "daily", "days": 183},
+    "1y": {"kind": "daily", "days": 365},
+    "3y": {"kind": "weekly", "days": 3 * 365},
+    "5y": {"kind": "weekly", "days": 5 * 365},
+}
 CHART_POLICY = ThrottlePolicy(base_pause=3.0, max_pause=10.0, give_up_after=3, cooldown=120.0)
 
 
@@ -80,7 +96,7 @@ def normalize_symbol(raw: str) -> str:
 class MarketData:
     def __init__(self, cache_dir: Path, *, ttl_seconds: int = 6 * 3600, offline: bool = False,
                  downloader=None, info_downloader=None, quote_downloader=None,
-                 quote_ttl_seconds: int = QUOTE_TTL) -> None:
+                 quote_ttl_seconds: int = QUOTE_TTL, intraday_downloader=None) -> None:
         self.cache_dir = Path(cache_dir)
         self.ttl = ttl_seconds
         self.quote_ttl = quote_ttl_seconds
@@ -88,6 +104,7 @@ class MarketData:
         self._download = downloader or _yahoo_history
         self._info = info_downloader or _yahoo_info
         self._quote = quote_downloader or _yahoo_quote
+        self._intraday = intraday_downloader or _yahoo_intraday
         self.quiet_until = 0.0              # Yahoo stopped answering: no quote requests before this time
 
     def bars(self, symbol: str, start: Optional[date] = None) -> pd.DataFrame:
@@ -110,6 +127,24 @@ class MarketData:
         if df is None or df.empty:
             raise MarketDataError(f"{symbol}: Yahoo returned no prices (check the ticker)")
         _write_cache(path, {**_payload(df), "requested_from": want.isoformat()})
+        return df
+
+    def intraday(self, symbol: str, interval: str, period: str) -> pd.DataFrame:
+        """Intraday bars (exchange wall-clock times), cached for ``INTRADAY_TTL`` seconds."""
+        symbol = normalize_symbol(symbol)
+        path = self.cache_dir / "intraday" / f"{symbol}_{interval}.json"
+        cached = _read_cache(path, INTRADAY_TTL if not self.offline else None)
+        if cached is not None:
+            return _frame(cached)
+        if self.offline:
+            raise MarketDataError(f"no cached intraday prices for {symbol} (offline)")
+        try:
+            df = get_throttle(THROTTLE, CHART_POLICY).call(self._intraday, symbol, interval, period)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the page as a message
+            raise MarketDataError(f"{symbol}: {type(exc).__name__}: {exc}") from None
+        if df is None or df.empty:
+            raise MarketDataError(f"{symbol}: Yahoo returned no intraday prices")
+        _write_cache(path, _payload(df, fmt="%Y-%m-%dT%H:%M:%S"))
         return df
 
     def quotes(self, symbols: Iterable[str]) -> Dict[str, Dict[str, Any]]:
@@ -226,6 +261,20 @@ def _yahoo_history(symbol: str, start: date) -> pd.DataFrame:
     return df
 
 
+def _yahoo_intraday(symbol: str, interval: str, period: str) -> pd.DataFrame:
+    import yfinance as yf
+
+    with _YF_LOCK:
+        _PACER.acquire()
+        df = yf.Ticker(symbol).history(period=period, interval=interval, prepost=False, auto_adjust=True)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df = df.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
+    idx = pd.DatetimeIndex(df.index)
+    df.index = idx.tz_localize(None) if idx.tz is not None else idx       # the exchange's own clock
+    return df
+
+
 def _yahoo_quote(symbol: str) -> Dict[str, Any]:
     """Last regular-session 5-minute close and the previous session's close."""
     import yfinance as yf
@@ -255,8 +304,8 @@ def _yahoo_info(symbol: str) -> Dict[str, Any]:
         return dict(yf.Ticker(symbol).get_info() or {})
 
 
-def _payload(df: pd.DataFrame) -> Dict[str, Any]:
-    return {"dates": [d.strftime("%Y-%m-%d") for d in df.index], "currency": df.attrs.get("currency"),
+def _payload(df: pd.DataFrame, fmt: str = "%Y-%m-%d") -> Dict[str, Any]:
+    return {"dates": [d.strftime(fmt) for d in df.index], "currency": df.attrs.get("currency"),
             **{c: [None if pd.isna(v) else float(v) for v in df[c]] for c in ("open", "high", "low", "close", "volume")}}
 
 
@@ -372,10 +421,38 @@ def _pct(a: float, b: Optional[float]) -> Optional[float]:
     return None if not b else (a / b - 1.0) * 100.0
 
 
-def _series(s: pd.Series, index: Iterable) -> List[Dict[str, Any]]:
+def _day(t) -> str:
+    return t.strftime("%Y-%m-%d")
+
+
+def _epoch(t) -> int:
+    """A naive wall-clock time as seconds 'since 1970 UTC', so the chart prints it unchanged."""
+    ts = pd.Timestamp(t)
+    return int((ts.tz_localize(None) if ts.tz is not None else ts).timestamp())
+
+
+def _series(s: pd.Series, index: Iterable, stamp=_day) -> List[Dict[str, Any]]:
     s = s.reindex(index)
-    return [{"time": t.strftime("%Y-%m-%d"), "value": round(float(v), 4)}
+    return [{"time": stamp(t), "value": round(float(v), 4)}
             for t, v in s.items() if not pd.isna(v)]
+
+
+def _weekly(window: pd.DataFrame) -> pd.DataFrame:
+    """Weekly candles, each dated on its week's last session."""
+    weeks = window.index.to_period("W-FRI")
+    g = window.groupby(weeks)
+    out = pd.DataFrame({"open": g["open"].first(), "high": g["high"].max(), "low": g["low"].min(),
+                        "close": g["close"].last(), "volume": g["volume"].sum(min_count=1)})
+    out.index = pd.DatetimeIndex(pd.Series(window.index, index=window.index).groupby(weeks).last().to_numpy())
+    return out
+
+
+def _candles(frame: pd.DataFrame, stamp=_day):
+    bars = [{"time": stamp(t), "open": round(r.open, 4), "high": round(r.high, 4), "low": round(r.low, 4),
+             "close": round(r.close, 4)} for t, r in frame.iterrows()]
+    volume = [{"time": stamp(t), "value": 0.0 if pd.isna(r.volume) else float(r.volume),
+               "up": bool(r.close >= r.open)} for t, r in frame.iterrows()]
+    return bars, volume
 
 
 def clean(obj: Any) -> Any:
@@ -393,22 +470,23 @@ def clean(obj: Any) -> Any:
     return obj
 
 
-def chart_payload(symbol: str, df: pd.DataFrame, *, days: int = DISPLAY_DAYS) -> Dict[str, Any]:
-    """Everything one stock chart needs, ready for the page."""
+def chart_payload(symbol: str, df: pd.DataFrame, *, days: int = DISPLAY_DAYS, weekly: bool = False,
+                  min_bars: int = 20) -> Dict[str, Any]:
+    """Everything one stock chart needs, ready for the page (daily candles, or weekly with ``weekly``)."""
     cutoff = df.index[-1] - pd.Timedelta(days=days)
     window = df.loc[df.index > cutoff]
-    if len(window) < 20:
+    if len(window) < min_bars:
         raise MarketDataError(f"{symbol}: not enough price history to chart")
-    idx = window.index
+    frame = _weekly(window) if weekly else window
+    idx = frame.index
     up, mid, low = bollinger(df["close"])
-    bars = [{"time": t.strftime("%Y-%m-%d"), "open": round(r.open, 4), "high": round(r.high, 4),
-             "low": round(r.low, 4), "close": round(r.close, 4)} for t, r in window.iterrows()]
-    volume = [{"time": t.strftime("%Y-%m-%d"), "value": 0.0 if pd.isna(r.volume) else float(r.volume),
-               "up": bool(r.close >= r.open)} for t, r in window.iterrows()]
+    bars, volume = _candles(frame)
     return {
         "symbol": symbol,
         "currency": df.attrs.get("currency"),
-        "as_of": idx[-1].strftime("%Y-%m-%d"),
+        "as_of": window.index[-1].strftime("%Y-%m-%d"),
+        "interval": "1wk" if weekly else "1d",
+        "intraday": False,
         "bars": bars,
         "volume": volume,
         "sma50": _series(sma(df["close"], 50), idx),
@@ -418,6 +496,30 @@ def chart_payload(symbol: str, df: pd.DataFrame, *, days: int = DISPLAY_DAYS) ->
         "fibonacci": fibonacci(window),
         # Statistics always describe the last year, however far back the chart reaches.
         "stats": stats(df, df.loc[df.index > df.index[-1] - pd.Timedelta(days=DISPLAY_DAYS)]),
+    }
+
+
+def intraday_payload(symbol: str, intra: pd.DataFrame, daily: pd.DataFrame, *, sessions: int,
+                     interval: str) -> Dict[str, Any]:
+    """The last ``sessions`` sessions of intraday bars; indicators in bars, statistics from the daily year."""
+    days = pd.DatetimeIndex(intra.index.normalize().unique()).sort_values()
+    window = intra.loc[intra.index >= days[-min(sessions, len(days))]]
+    if len(window) < 5:
+        raise MarketDataError(f"{symbol}: not enough intraday prices to chart")
+    idx = window.index
+    up, mid, low = bollinger(intra["close"])
+    bars, volume = _candles(window, _epoch)
+    return {
+        "symbol": symbol, "currency": daily.attrs.get("currency"),
+        "as_of": idx[-1].strftime("%Y-%m-%d %H:%M"), "interval": interval, "intraday": True,
+        "bars": bars, "volume": volume,
+        "sma50": _series(sma(intra["close"], 50), idx, _epoch),
+        "sma200": _series(sma(intra["close"], 200), idx, _epoch),
+        "bb_upper": _series(up, idx, _epoch), "bb_mid": _series(mid, idx, _epoch),
+        "bb_lower": _series(low, idx, _epoch),
+        "rsi": _series(rsi(intra["close"]), idx, _epoch),
+        "fibonacci": fibonacci(window),
+        "stats": stats(daily, daily.loc[daily.index > daily.index[-1] - pd.Timedelta(days=DISPLAY_DAYS)]),
     }
 
 

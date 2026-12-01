@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -27,7 +27,7 @@ from ..services import (
     safe_init_holdings, status,
 )
 from ..services.jobs import Job, selection_progress
-from ..services.market import QUOTE_TTL, clean
+from ..services.market import QUOTE_TTL, clean, normalize_symbol
 from ..services.outlook import SHORT_TERM_VOL, STYLES
 
 _HORIZON_NAMES = {"1W": "1 week", "2W": "2 weeks", "1M": "1 month", "3M": "3 months", "6M": "6 months",
@@ -301,13 +301,13 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
         return api_watchlist()
 
     @app.get("/api/market/chart/{symbol}")
-    def api_chart(symbol: str, since: Optional[str] = None):
+    def api_chart(symbol: str, since: Optional[str] = None, period: Optional[str] = Query(None, alias="range")):
         try:
             start = date.fromisoformat(since) if since else None
         except ValueError:
             raise HTTPException(400, "since must be a date like 2025-02-05") from None
         try:
-            return wf.market_chart(symbol, since=start)
+            return wf.market_chart(symbol, since=start, period=period)
         except InvalidRequest as exc:
             raise HTTPException(400, str(exc)) from None
         except MarketDataError as exc:
@@ -357,6 +357,20 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
     def api_live_market():
         return clean(wf.live_market())
 
+    @app.get("/api/desk/analysis/{symbol}")
+    def api_desk_analysis(symbol: str):
+        try:
+            return wf.insight.analysis(_desk_symbol(symbol))
+        except MarketDataError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    @app.get("/api/desk/news/{symbol}")
+    def api_desk_news(symbol: str):
+        try:
+            return wf.insight.news(_desk_symbol(symbol))
+        except MarketDataError as exc:
+            raise HTTPException(502, str(exc)) from None
+
     @app.get("/api/recommendations")
     def api_recommendations():
         from ..daily_task import status as daily_task_status
@@ -404,6 +418,13 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _desk_symbol(raw: str) -> str:
+    try:
+        return normalize_symbol(raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
 
 def _version() -> str:
     from importlib.metadata import PackageNotFoundError, version
