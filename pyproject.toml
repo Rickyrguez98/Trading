@@ -56,6 +56,11 @@ forecast = [
     # chronos-forecasting requires Python >= 3.10 and pulls in torch.
     "chronos-forecasting>=2.0; python_version >= '3.10'",
 ]
+desktop = [
+    # Optional: the Mac app window (python -m trading_app.desktop; build the .app with
+    # python -m trading_app.mac_bundle). macOS only.
+    "pywebview>=5; sys_platform == 'darwin'",
+]
 app = [
     # Optional: the local web app (trading-app). Current FastAPI, uvicorn and
     # python-multipart require Python >= 3.10.

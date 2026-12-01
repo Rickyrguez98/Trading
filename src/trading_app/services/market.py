@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 DISPLAY_DAYS = 365
 FETCH_DAYS = 700                        # 1 year + the 200 trading days the SMA200 needs
 FIB_RATIOS = (0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
-SYMBOL_RE = re.compile(r"^\^?[A-Z0-9][A-Z0-9\-]{0,11}(\.[A-Z]{2,3})?$")
+SYMBOL_RE = re.compile(r"^\^?[A-Z0-9][A-Z0-9\-]{0,11}(\.[A-Z]{2,3}|=[A-Z])?$")   # =X: currencies (MXN=X)
 BENCHMARK = "^GSPC"                     # S&P 500, the yardstick in the sector view
 _PACER = RateLimiter(0.4)              # same spacing as the pipelines' yfinance calls
 # One Yahoo request at a time from the app: the page's charts, live prices and

@@ -186,6 +186,45 @@ class Portfolio:
         got = (self.market.quotes if live else self.market.cached_quotes)(list(symbols.values()))
         return {s: got[y] for s, y in symbols.items() if y in got}
 
+    def positions(self, view: LedgerView, prices: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """One row per stock (all its open lots together) with today's price, value and result."""
+        names = {s: (self.market.cached_meta(s).get("name") or None) for s in view.open_symbols}
+        rows = []
+        for symbol in view.open_symbols:
+            lots = [op for op in view.open_operations if op.symbol == symbol]
+            shares = sum(op.shares for op in lots)
+            cost = sum(op.cost or 0.0 for op in lots)
+            q = prices.get(symbol) or {}
+            price = q.get("price")
+            value = None if price is None else price * shares
+            change = q.get("change")
+            rows.append({
+                "symbol": symbol, "name": names.get(symbol) or lots[0].name, "lots": len(lots), "shares": shares,
+                "cost": cost, "avg_cost": cost / shares if shares else None, "price": price, "value": value,
+                "pl": None if value is None else value - cost,
+                "pl_pct": None if value is None or not cost else (value / cost - 1) * 100,
+                "day_change": None if change is None else change * shares, "day_change_pct": q.get("change_pct"),
+                "price_time": q.get("time"), "source": q.get("source"), "market_open": q.get("market_open"),
+            })
+        priced = [r for r in rows if r["value"] is not None]
+        total_value = sum(r["value"] for r in priced)
+        for r in rows:
+            r["weight_pct"] = (r["value"] / total_value * 100) if r["value"] is not None and total_value else None
+        rows.sort(key=lambda r: -(r["value"] or 0))
+        cost_priced = sum(r["cost"] for r in priced)
+        realized = view.realized_total()
+        return {
+            "rows": rows, "currency": view.orders[0].currency if view.orders else "USD",
+            "totals": {"cost": sum(r["cost"] for r in rows), "value": total_value if priced else None,
+                       "pl": (total_value - cost_priced) if priced else None,
+                       "pl_pct": ((total_value / cost_priced - 1) * 100) if priced and cost_priced else None,
+                       "day_change": sum(r["day_change"] or 0 for r in priced),
+                       "realized": realized, "unpriced": len(rows) - len(priced),
+                       "winners": sum(1 for r in priced if (r["pl"] or 0) > 0),
+                       "losers": sum(1 for r in priced if (r["pl"] or 0) < 0)},
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+
     # --------------------------------------------------------------- outlook
     OUTLOOK_VERSION = 5
     OUTLOOK_HISTORY_DAYS = 12 * 365         # ~10 years of monthly tests: enough to judge even a 1-year trend

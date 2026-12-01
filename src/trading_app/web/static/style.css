@@ -281,3 +281,36 @@ footer .word { font-family: var(--serif); font-size: 15px; color: var(--ink); }
   .cc-px .px { font-size: 20px; }
   form.add { flex-basis: 100%; }
 }
+
+/* ------------------------------------------------------- Mac desk window */
+body.desk { min-height: 100vh; }
+.desk-top .bar { max-width: none; }
+.desk-main { max-width: none; padding: 18px 22px 40px; }
+.desk-tabs { display: flex; gap: 4px; flex: 1; }
+.desk-tabs button { background: transparent; border: 0; color: var(--head-muted); font: 600 15px var(--sans);
+                    padding: 8px 16px; border-radius: 8px 8px 0 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.desk-tabs button:hover { color: var(--head-ink); background: rgba(255, 255, 255, .06); }
+.desk-tabs button.on { color: var(--head-ink); border-bottom-color: var(--gold); }
+.live-status { color: var(--head-muted); font-size: 12.5px; white-space: nowrap; }
+.live-status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn);
+                    margin-right: 4px; vertical-align: 1px; }
+.live-status.ok .dot { background: #3fb57a; box-shadow: 0 0 0 3px rgba(63, 181, 122, .25); }
+.desk-table { margin-top: 14px; }
+.desk-table td.strong { font-weight: 700; }
+.desk-table td { transition: background-color .6s ease; }
+td.flash-up { background: color-mix(in srgb, var(--up) 22%, transparent); }
+td.flash-down { background: color-mix(in srgb, var(--down) 22%, transparent); }
+tr.group-row td { background: var(--panel-2); font: 600 11.5px var(--sans); letter-spacing: .08em;
+                  text-transform: uppercase; color: var(--muted); }
+.chip-x { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; }
+.chip-x:hover { color: var(--bad); }
+.rec-list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+.rec-card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line);
+            border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); min-width: 0; }
+.rec-card.sell { border-left-color: var(--bad); } .rec-card.review { border-left-color: var(--warn); }
+.rec-card.buy { border-left-color: var(--ok); } .rec-card.skip { opacity: .65; }
+.rec-top { display: flex; gap: 8px 12px; align-items: baseline; flex-wrap: wrap; }
+.rec-top strong { font-size: 16px; }
+.rec-order { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
+.rec-order code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+                  font-size: 12.5px; overflow-wrap: anywhere; }
