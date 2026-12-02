@@ -9,13 +9,14 @@ this counter; releases before 0.0.12 were never tracked in this file.
 
 ## [Unreleased]
 
-### Added — a month of prices behind each Portafolio row
-- Portafolio (Mac app): each stock's row has its last month of prices drawn
-  faintly behind it, 30-minute closes ending at the live price, green above
-  where the month started and red below; the row's tooltip gives the change.
-  If Yahoo has no 30-minute prices the line uses daily closes and says so.
-  `GET /api/desk/spark/{symbol}`; cached 30 minutes, sharing the 1-week
-  chart's request.
+### Added — the day's prices behind each Portafolio row
+- Portafolio (Mac app): each stock's row has its day drawn faintly behind
+  it: today's session in 5-minute bars from the open, ending at the live
+  price so the line grows through the day, with the previous close dotted;
+  green above it, red below, like the *Hoy* column. With the market closed
+  it shows the last session and the row's tooltip says which. Uses
+  `GET /api/desk/spark/{symbol}`, the 1-day chart's request, cached
+  5 minutes. Cached intraday bars now keep their exchange's time zone.
 
 ### Added — one stock at a time in Bolsa, chart periods, a new icon
 - Bolsa (Mac app): click a row or search any symbol to open the stock: a

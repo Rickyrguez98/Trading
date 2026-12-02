@@ -98,10 +98,10 @@
     wantSparks(d.rows);
   }
 
-  // Behind each row, the stock's last month: 30-minute closes from the server (cached there for
-  // 30 minutes) ending at the live price, so the end of the line moves with every refresh.
-  // Green when the price is above where the month started, red when below.
-  var SPARK_AGE = 30 * 60 * 1000, SPARK_RETRY = 5 * 60 * 1000, SVG = "http://www.w3.org/2000/svg";
+  // Behind each row, the stock's day: the session in 5-minute bars from the server (cached there for
+  // 5 minutes) across the row's width from the open to the close, ending at the live price now, so the
+  // line grows through the day. Dotted: the previous close. Green above it, red below, like "Hoy".
+  var SPARK_AGE = 5 * 60 * 1000, SPARK_RETRY = 5 * 60 * 1000, SVG = "http://www.w3.org/2000/svg";
   var spark = { data: {}, queue: [], busy: false, rows: {}, layer: null };
   function wantSparks(rows) {
     var now = Date.now();
@@ -156,33 +156,47 @@
     layer.style.left = table.offsetLeft + "px"; layer.style.top = table.offsetTop + "px"; layer.style.width = W + "px";
     Array.prototype.forEach.call(table.tBodies[0].rows, function (tr, i) {
       var sym = tr.getAttribute("data-symbol"), s = sym && spark.data[sym], line = s && s.line;
-      if (!line || !line.closes.length) return;
-      var r = spark.rows[sym] || {}, vals = line.closes.slice();
-      if (r.price != null) vals.push(r.price);     // up to this moment
+      if (!line || !line.points.length) return;
+      var r = spark.rows[sym] || {}, pts = line.points.slice(), span = line.minutes;
+      var live = line.today && r.price != null;
+      if (live) {                                  // the live price, at this moment of the session
+        var at = Math.min(span, Math.max(pts[pts.length - 1][0], (line.now_minute || 0) + (Date.now() - s.at) / 60000));
+        pts.push([at, r.price]);
+      }
+      // Today: the previous close behind the "Hoy" column (Yahoo's), else the previous session's last bar.
+      var prev = live && r.day_change_pct != null ? r.price / (1 + r.day_change_pct / 100) : line.prev_close;
+      var now = pts[pts.length - 1][1], vals = pts.map(function (p) { return p[1]; });
+      if (prev != null) vals.push(prev);
       var rect = tr.getBoundingClientRect(), H = rect.height, pad = Math.min(9, H * 0.18);
-      var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), n = vals.length;
-      var pts = vals.map(function (v, k) {
-        var x = n === 1 ? W : k * W / (n - 1);
-        var y = hi === lo ? H / 2 : pad + (1 - (v - lo) / (hi - lo)) * (H - 2 * pad);
-        return x.toFixed(1) + "," + y.toFixed(1);
-      });
-      var first = vals[0], now = vals[n - 1], up = now >= first, col = up ? c.up : c.down, id = "spark-fill-" + i;
+      var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+      function y(v) { return hi === lo ? H / 2 : pad + (1 - (v - lo) / (hi - lo)) * (H - 2 * pad); }
+      var xy = pts.map(function (p) { return [p[0] / span * W, y(p[1])]; });
+      var up = prev == null ? now >= pts[0][1] : now >= prev, col = up ? c.up : c.down, id = "spark-fill-" + i;
       var g = svg("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H });
       g.style.top = (rect.top - box.top) + "px";
       var grad = svg("linearGradient", { id: id, x1: 0, y1: 0, x2: 0, y2: 1 });
       grad.appendChild(svg("stop", { offset: "0", "stop-color": col, "stop-opacity": "0.16" }));
       grad.appendChild(svg("stop", { offset: "1", "stop-color": col, "stop-opacity": "0" }));
       var defs = svg("defs", {}); defs.appendChild(grad); g.appendChild(defs);
-      var path = "M" + pts.join("L");
-      g.appendChild(svg("path", { d: path + "L" + W + "," + H + "L0," + H + "Z", fill: "url(#" + id + ")" }));
-      g.appendChild(svg("path", { d: path, fill: "none", stroke: col, "stroke-opacity": "0.5", "stroke-width": "1.5",
+      var path = "M" + xy.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join("L");
+      var endX = xy[xy.length - 1][0];
+      if (prev != null) {
+        g.appendChild(svg("line", { x1: 0, x2: W, y1: y(prev).toFixed(1), y2: y(prev).toFixed(1), stroke: c.muted,
+                                    "stroke-opacity": "0.45", "stroke-width": "1", "stroke-dasharray": "2 4" }));
+      }
+      g.appendChild(svg("path", { d: path + "L" + endX.toFixed(1) + "," + H + "L0," + H + "Z", fill: "url(#" + id + ")" }));
+      g.appendChild(svg("path", { d: path, fill: "none", stroke: col, "stroke-opacity": "0.55", "stroke-width": "1.5",
                                   "stroke-linejoin": "round", "stroke-linecap": "round" }));
-      var end = pts[n - 1].split(",");
-      g.appendChild(svg("circle", { cx: Math.min(Number(end[0]), W - 3), cy: end[1], r: "2.6", fill: col, "fill-opacity": "0.85" }));
+      var end = xy[xy.length - 1];
+      g.appendChild(svg("circle", { cx: Math.min(Math.max(end[0], 3), W - 3).toFixed(1), cy: end[1].toFixed(1), r: "2.6",
+                                    fill: col, "fill-opacity": "0.9" }));
       layer.appendChild(g);
-      tr.title = "Último mes: " + pct((now / first - 1) * 100) + " (" + price(first) + " el " + shortDate(line.from) +
-        " → " + price(now) + " ahora" + (line.interval === "1d" ? "; cierres diarios, Yahoo no dio precios de 30 min" : "") +
-        ")\nClic: gráfica, riesgo y noticias";
+      var change = prev ? pct((now / prev - 1) * 100) : "—";
+      tr.title = (line.today ? "Hoy: " + change + " (cierre anterior " + price(prev) + " → " + price(now) + " ahora)"
+                             : "Última sesión, " + shortDate(line.session) + ": " + change + " (cierre anterior " +
+                               price(prev) + " → cierre " + price(now) + ")") +
+        "\nLínea: velas de 5 minutos desde la apertura (" + line.start + "); punteada: cierre anterior" +
+        "\nClic: gráfica, riesgo y noticias";
     });
   }
 
