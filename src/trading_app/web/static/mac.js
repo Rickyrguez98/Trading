@@ -68,7 +68,9 @@
       var tr0 = h("tr"); cell(tr0, "Aún no hay acciones: importa tus confirmaciones en la app completa (Portfolio).", "cc-name").colSpan = 9;
       tb.appendChild(tr0);
     }
+    spark.rows = {};
     d.rows.forEach(function (r) {
+      spark.rows[r.symbol] = r;
       var tr = h("tr", "clickable"); tr.setAttribute("data-symbol", r.symbol); tr.title = "Ver gráfica, riesgo y noticias";
       var name = h("td"); name.appendChild(h("strong", null, r.symbol)); name.appendChild(h("div", "cc-name", r.name || ""));
       tr.appendChild(name);
@@ -92,6 +94,96 @@
     $("t-day").textContent = usd(t.day_change, true); $("t-day").className = "value " + tone(t.day_change);
     $("t-count").textContent = t.winners + " ganando · " + t.losers + " perdiendo";
     $("t-real").textContent = usd(t.realized, true); $("t-real").className = "value " + tone(t.realized);
+    drawSparks();
+    wantSparks(d.rows);
+  }
+
+  // Behind each row, the stock's last month: 30-minute closes from the server (cached there for
+  // 30 minutes) ending at the live price, so the end of the line moves with every refresh.
+  // Green when the price is above where the month started, red when below.
+  var SPARK_AGE = 30 * 60 * 1000, SPARK_RETRY = 5 * 60 * 1000, SVG = "http://www.w3.org/2000/svg";
+  var spark = { data: {}, queue: [], busy: false, rows: {}, layer: null };
+  function wantSparks(rows) {
+    var now = Date.now();
+    rows.forEach(function (r) {
+      var s = spark.data[r.symbol];
+      if (spark.queue.indexOf(r.symbol) >= 0 || (s && now - s.at < (s.error ? SPARK_RETRY : SPARK_AGE))) return;
+      spark.queue.push(r.symbol);
+    });
+    nextSpark();
+  }
+  function nextSpark() {                           // one at a time: each is a Yahoo request the first time
+    if (spark.busy || !spark.queue.length) return;
+    var sym = spark.queue.shift();
+    spark.busy = true;
+    api("/api/desk/spark/" + encodeURIComponent(sym)).then(function (d) {
+      spark.data[sym] = { line: d, at: Date.now() };
+    }).catch(function (e) {
+      var old = spark.data[sym] || {};             // keep the last line drawn; ask again in 5 minutes
+      spark.data[sym] = { line: old.line, error: e.message, at: Date.now() };
+    }).then(function () { spark.busy = false; drawSparks(); nextSpark(); });
+  }
+  function svg(tag, attrs) {
+    var e = document.createElementNS(SVG, tag);
+    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    return e;
+  }
+  function sparkLayer() {
+    if (spark.layer) return spark.layer;
+    var table = $("pf");
+    spark.layer = h("div", "spark-layer"); spark.layer.setAttribute("aria-hidden", "true");
+    table.parentNode.classList.add("has-sparks");
+    table.parentNode.insertBefore(spark.layer, table);
+    if (window.ResizeObserver) {
+      var queued = false;
+      new ResizeObserver(function () {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(function () { queued = false; drawSparks(); });
+      }).observe(table);
+    }
+    return spark.layer;
+  }
+  function shortDate(text) {
+    return new Date(text.slice(0, 10) + "T12:00:00").toLocaleDateString("es-MX", { day: "numeric", month: "short" });
+  }
+  function drawSparks() {
+    var layer = sparkLayer(), table = $("pf"), c = window.FBChart.colors();
+    layer.textContent = "";
+    var W = table.offsetWidth;
+    if (!W) return;                                // the tab is hidden: drawn again when it shows
+    var box = table.getBoundingClientRect();
+    layer.style.left = table.offsetLeft + "px"; layer.style.top = table.offsetTop + "px"; layer.style.width = W + "px";
+    Array.prototype.forEach.call(table.tBodies[0].rows, function (tr, i) {
+      var sym = tr.getAttribute("data-symbol"), s = sym && spark.data[sym], line = s && s.line;
+      if (!line || !line.closes.length) return;
+      var r = spark.rows[sym] || {}, vals = line.closes.slice();
+      if (r.price != null) vals.push(r.price);     // up to this moment
+      var rect = tr.getBoundingClientRect(), H = rect.height, pad = Math.min(9, H * 0.18);
+      var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), n = vals.length;
+      var pts = vals.map(function (v, k) {
+        var x = n === 1 ? W : k * W / (n - 1);
+        var y = hi === lo ? H / 2 : pad + (1 - (v - lo) / (hi - lo)) * (H - 2 * pad);
+        return x.toFixed(1) + "," + y.toFixed(1);
+      });
+      var first = vals[0], now = vals[n - 1], up = now >= first, col = up ? c.up : c.down, id = "spark-fill-" + i;
+      var g = svg("svg", { width: W, height: H, viewBox: "0 0 " + W + " " + H });
+      g.style.top = (rect.top - box.top) + "px";
+      var grad = svg("linearGradient", { id: id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      grad.appendChild(svg("stop", { offset: "0", "stop-color": col, "stop-opacity": "0.16" }));
+      grad.appendChild(svg("stop", { offset: "1", "stop-color": col, "stop-opacity": "0" }));
+      var defs = svg("defs", {}); defs.appendChild(grad); g.appendChild(defs);
+      var path = "M" + pts.join("L");
+      g.appendChild(svg("path", { d: path + "L" + W + "," + H + "L0," + H + "Z", fill: "url(#" + id + ")" }));
+      g.appendChild(svg("path", { d: path, fill: "none", stroke: col, "stroke-opacity": "0.5", "stroke-width": "1.5",
+                                  "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      var end = pts[n - 1].split(",");
+      g.appendChild(svg("circle", { cx: Math.min(Number(end[0]), W - 3), cy: end[1], r: "2.6", fill: col, "fill-opacity": "0.85" }));
+      layer.appendChild(g);
+      tr.title = "Último mes: " + pct((now / first - 1) * 100) + " (" + price(first) + " el " + shortDate(line.from) +
+        " → " + price(now) + " ahora" + (line.interval === "1d" ? "; cierres diarios, Yahoo no dio precios de 30 min" : "") +
+        ")\nClic: gráfica, riesgo y noticias";
+    });
   }
 
   // ---------------------------------------------------------------- bolsa

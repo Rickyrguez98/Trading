@@ -364,6 +364,14 @@ def create_app(workflow: Optional[Workflow] = None) -> FastAPI:
         except MarketDataError as exc:
             raise HTTPException(502, str(exc)) from None
 
+    @app.get("/api/desk/spark/{symbol}")
+    def api_desk_spark(symbol: str):
+        """A month of closes for the line behind the stock's row in Portafolio."""
+        try:
+            return wf.market.month_line(_desk_symbol(symbol))
+        except MarketDataError as exc:
+            raise HTTPException(502, str(exc)) from None
+
     @app.get("/api/desk/news/{symbol}")
     def api_desk_news(symbol: str):
         try:

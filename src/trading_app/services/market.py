@@ -57,6 +57,9 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 THROTTLE = "yahoo_charts"
 QUOTE_TTL = 300                         # live prices refresh at most every 5 minutes
 INTRADAY_TTL = 60                       # intraday bars (1-day / 1-week charts) refresh at most every minute
+# The month line behind each row of the desk's Portafolio: the 1-week chart's request
+# (and cache file), 30-minute bars over a month, accepted up to half an hour old.
+MONTH_LINE = {"interval": "30m", "period": "1mo", "ttl": 1800}
 # Chart periods. Intraday times are the exchange's wall-clock time, sent as if
 # UTC so the chart prints them as they read on the exchange.
 RANGES: Dict[str, Dict[str, Any]] = {
@@ -129,11 +132,11 @@ class MarketData:
         _write_cache(path, {**_payload(df), "requested_from": want.isoformat()})
         return df
 
-    def intraday(self, symbol: str, interval: str, period: str) -> pd.DataFrame:
-        """Intraday bars (exchange wall-clock times), cached for ``INTRADAY_TTL`` seconds."""
+    def intraday(self, symbol: str, interval: str, period: str, *, ttl: int = INTRADAY_TTL) -> pd.DataFrame:
+        """Intraday bars (exchange wall-clock times), cached for ``ttl`` seconds."""
         symbol = normalize_symbol(symbol)
         path = self.cache_dir / "intraday" / f"{symbol}_{interval}.json"
-        cached = _read_cache(path, INTRADAY_TTL if not self.offline else None)
+        cached = _read_cache(path, ttl if not self.offline else None)
         if cached is not None:
             return _frame(cached)
         if self.offline:
@@ -146,6 +149,25 @@ class MarketData:
             raise MarketDataError(f"{symbol}: Yahoo returned no intraday prices")
         _write_cache(path, _payload(df, fmt="%Y-%m-%dT%H:%M:%S"))
         return df
+
+    def month_line(self, symbol: str) -> Dict[str, Any]:
+        """The last month of closes, for the line drawn behind a portfolio row.
+
+        30-minute closes (``MONTH_LINE``); if Yahoo has none, the daily closes,
+        and ``interval`` says which. The page ends the line at the live price.
+        """
+        symbol = normalize_symbol(symbol)
+        try:
+            df = self.intraday(symbol, MONTH_LINE["interval"], MONTH_LINE["period"], ttl=MONTH_LINE["ttl"])
+            interval, fmt = MONTH_LINE["interval"], "%Y-%m-%d %H:%M"
+        except MarketDataError:
+            df, interval, fmt = self.bars(symbol), "1d", "%Y-%m-%d"
+        closes = df["close"].dropna()
+        if closes.empty:
+            raise MarketDataError(f"{symbol}: no prices for the last month")
+        closes = closes.loc[closes.index >= closes.index[-1] - pd.DateOffset(months=1)]
+        return {"symbol": symbol, "interval": interval, "closes": [round(float(v), 4) for v in closes],
+                "from": closes.index[0].strftime(fmt), "to": closes.index[-1].strftime(fmt)}
 
     def quotes(self, symbols: Iterable[str]) -> Dict[str, Dict[str, Any]]:
         """Latest price per symbol, refreshed at most every ``quote_ttl`` seconds.
