@@ -330,7 +330,13 @@ tr.group-row td { background: var(--panel-2); font: 600 11.5px var(--sans); lett
 .desk-tools { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
 .desk-tools form.add.look { flex-basis: 420px; }
 #mk tr.clickable, #pf tr.clickable { cursor: pointer; }
-#mk tr.clickable:hover td, #pf tr.clickable:hover td { background: var(--panel-2); }
+#mk tr.clickable:hover td { background: var(--panel-2); }
+/* Portafolio: each row's month of prices drawn behind it (mac.js drawSparks), so the cells stay see-through. */
+.desk-table.has-sparks { position: relative; }
+.desk-table.has-sparks table { position: relative; z-index: 1; }
+.spark-layer { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
+.spark-layer svg { position: absolute; left: 0; display: block; overflow: hidden; }
+#pf tr.clickable:hover td { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
 #mk tr.sel td { background: var(--gold-soft); }
 #mk tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 .insight { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);

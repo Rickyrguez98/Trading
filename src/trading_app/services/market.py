@@ -69,6 +69,11 @@ RANGES: Dict[str, Dict[str, Any]] = {
     "3y": {"kind": "weekly", "days": 3 * 365},
     "5y": {"kind": "weekly", "days": 5 * 365},
 }
+# The day line behind each row of the desk's Portafolio: the 1-day chart's request (and
+# cache file), 5-minute bars, accepted up to 5 minutes old; the page ends it at the live price.
+DAY_LINE = {"interval": RANGES["1d"]["interval"], "period": RANGES["1d"]["period"], "ttl": 300}
+SESSION_MINUTES = 390                   # 6.5 hours: New York 9:30-16:00, Mexico 8:30-15:00
+DEFAULT_TZ = "America/New_York"         # for intraday bars cached before their time zone was kept
 CHART_POLICY = ThrottlePolicy(base_pause=3.0, max_pause=10.0, give_up_after=3, cooldown=120.0)
 
 
@@ -129,11 +134,11 @@ class MarketData:
         _write_cache(path, {**_payload(df), "requested_from": want.isoformat()})
         return df
 
-    def intraday(self, symbol: str, interval: str, period: str) -> pd.DataFrame:
-        """Intraday bars (exchange wall-clock times), cached for ``INTRADAY_TTL`` seconds."""
+    def intraday(self, symbol: str, interval: str, period: str, *, ttl: int = INTRADAY_TTL) -> pd.DataFrame:
+        """Intraday bars (exchange wall-clock times), cached for ``ttl`` seconds."""
         symbol = normalize_symbol(symbol)
         path = self.cache_dir / "intraday" / f"{symbol}_{interval}.json"
-        cached = _read_cache(path, INTRADAY_TTL if not self.offline else None)
+        cached = _read_cache(path, ttl if not self.offline else None)
         if cached is not None:
             return _frame(cached)
         if self.offline:
@@ -146,6 +151,44 @@ class MarketData:
             raise MarketDataError(f"{symbol}: Yahoo returned no intraday prices")
         _write_cache(path, _payload(df, fmt="%Y-%m-%dT%H:%M:%S"))
         return df
+
+    def day_line(self, symbol: str, now: Optional[pd.Timestamp] = None) -> Dict[str, Any]:
+        """The latest session in 5-minute bars, for the line drawn behind a portfolio row.
+
+        ``points`` are ``[minute, price]`` from the session's start: the first
+        bar's open at 0, then each bar's close at its end. ``prev_close`` is the
+        previous session's last 5-minute close (the dotted line). ``today`` says
+        whether the session is today on the exchange's clock; if so,
+        ``now_minute`` is where the page puts the live price.
+        """
+        symbol = normalize_symbol(symbol)
+        df = self.intraday(symbol, DAY_LINE["interval"], DAY_LINE["period"], ttl=DAY_LINE["ttl"])
+        bars = df.dropna(subset=["close"])
+        if bars.empty:
+            raise MarketDataError(f"{symbol}: no intraday prices")
+        day = bars.index[-1].normalize()
+        session, before = bars.loc[bars.index >= day], bars.loc[bars.index < day, "close"]
+        start = session.index[0].floor("30min")
+        step = int(DAY_LINE["interval"].rstrip("m"))
+        tz = df.attrs.get("tz") or DEFAULT_TZ
+        clock = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+        if clock.tzinfo is None:
+            clock = clock.tz_localize("UTC")
+        clock = clock.tz_convert(tz).tz_localize(None)                        # the exchange's wall clock
+        today = clock.normalize() == day
+        now_minute = (clock - start).total_seconds() / 60 if today else None
+        first = session["open"].iloc[0]
+        points = [[0.0, round(float(first if pd.notna(first) else session["close"].iloc[0]), 4)]]
+        for t, close in session["close"].items():
+            end = (t - start).total_seconds() / 60 + step
+            if now_minute is not None:
+                end = min(end, max(now_minute, 0.0))        # the bar still forming ends now, not in the future
+            points.append([round(end, 1), round(float(close), 4)])
+        return {"symbol": symbol, "interval": DAY_LINE["interval"], "session": day.strftime("%Y-%m-%d"),
+                "start": start.strftime("%H:%M"), "tz": tz,
+                "minutes": max(SESSION_MINUTES, points[-1][0]), "points": points,
+                "prev_close": round(float(before.iloc[-1]), 4) if len(before) else None,
+                "today": bool(today), "now_minute": None if now_minute is None else round(now_minute, 1)}
 
     def quotes(self, symbols: Iterable[str]) -> Dict[str, Dict[str, Any]]:
         """Latest price per symbol, refreshed at most every ``quote_ttl`` seconds.
@@ -272,6 +315,7 @@ def _yahoo_intraday(symbol: str, interval: str, period: str) -> pd.DataFrame:
     df = df.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
     idx = pd.DatetimeIndex(df.index)
     df.index = idx.tz_localize(None) if idx.tz is not None else idx       # the exchange's own clock
+    df.attrs["tz"] = str(idx.tz) if idx.tz is not None else None          # ...and which clock it is
     return df
 
 
@@ -305,7 +349,7 @@ def _yahoo_info(symbol: str) -> Dict[str, Any]:
 
 
 def _payload(df: pd.DataFrame, fmt: str = "%Y-%m-%d") -> Dict[str, Any]:
-    return {"dates": [d.strftime(fmt) for d in df.index], "currency": df.attrs.get("currency"),
+    return {"dates": [d.strftime(fmt) for d in df.index], "currency": df.attrs.get("currency"), "tz": df.attrs.get("tz"),
             **{c: [None if pd.isna(v) else float(v) for v in df[c]] for c in ("open", "high", "low", "close", "volume")}}
 
 
@@ -313,6 +357,7 @@ def _frame(p: Dict[str, Any]) -> pd.DataFrame:
     df = pd.DataFrame({c: p[c] for c in ("open", "high", "low", "close", "volume")},
                       index=pd.to_datetime(p["dates"])).astype(float)
     df.attrs["currency"] = p.get("currency")
+    df.attrs["tz"] = p.get("tz")
     return df
 
 
